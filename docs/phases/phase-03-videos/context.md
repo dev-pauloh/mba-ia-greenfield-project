@@ -3,12 +3,13 @@ kind: phase
 name: phase-03-videos
 sources_mtime:
   docs/project-plan.md: "2026-12-14T16:14:13.725549314-03:00"
-  docs/decisions/technical-decisions-phase-03-videos.md: "2026-12-15T16:48:34.432139162-03:00"
+  docs/decisions/technical-decisions-phase-03-videos.md: "2026-12-15T17:22:51.101176541-03:00"
   docs/decisions/technical-decisions-openapi-docs-nestjs.md: "2026-12-14T16:14:13.723360932-03:00"
   docs/phases/phase-01-configuracao-base/context.md: "2026-12-14T16:14:13.724718436-03:00"
   docs/phases/phase-02-auth/context.md: "2026-12-14T16:14:13.725014014-03:00"
   docs/phases/phase-02-auth-frontend/context.md: "2026-12-14T16:14:13.724763341-03:00"
   .claude/skills/testing-guide-nestjs-project/SKILL.md: "2026-12-14T16:14:13.661421163-03:00"
+  docs/phases/phase-03-videos/library-refs.md: "2026-12-15T17:23:58.596290642-03:00"
 ---
 
 # phase-03-videos — Context
@@ -44,16 +45,22 @@ sources_mtime:
 
 | Ref | Source | Scope | Topic | Status | Decision | Libraries |
 |-----|--------|-------|-------|--------|----------|-----------|
-| phase-03-videos/TD-01 | phase | Backend | Job Queue Technology | decided | A (BullMQ on Redis via `@nestjs/bullmq`) | — |
-| phase-03-videos/TD-02 | phase | Cross-layer | Large-File Upload Protocol (up to 10GB) | decided | A (S3 multipart upload with presigned part URLs) | — |
+| phase-03-videos/TD-01 | phase | Backend | Job Queue Technology | decided | A (BullMQ on Redis via `@nestjs/bullmq`) | @nestjs/bullmq, bullmq |
+|     └─ Last revision: 2026-12-15 — Records the libraries this decision introduces: `@nestjs/bullmq` (Nest module, `@Processor`/`Wor… | | | | | | |
+| phase-03-videos/TD-02 | phase | Cross-layer | Large-File Upload Protocol (up to 10GB) | decided | A (S3 multipart upload with presigned part URLs) | @aws-sdk/client-s3, @aws-sdk/s3-request-presigner |
+|     └─ Last revision: 2026-12-15 — Defines the upload initiation order and compensation: insert the `draft` row first (its internal… | | | | | | |
 | phase-03-videos/TD-03 | phase | Backend | Upload Completion and Processing Trigger | decided | B (Complete endpoint + server-side `ListParts`) | — |
+|     └─ Last revision: 2026-12-15 — Adds an owner-only cancel endpoint for abandoned or unwanted uploads: valid while the video is `… | | | | | | |
 | phase-03-videos/TD-04 | phase | Backend | Upload Limits, Part Plan and Validation | decided | A (Declared size + server-computed part plan + post-completion verification) | — |
 | phase-03-videos/TD-05 | phase | Backend | Worker Runtime Topology | decided | A (Same NestJS codebase, separate entrypoint and Compose service) | — |
 | phase-03-videos/TD-06 | phase | Backend | Metadata Extraction and Thumbnail Generation Method | decided | A (System ffprobe/ffmpeg over a presigned GET URL) | — |
+|     └─ Last revision: 2026-12-15 — Fixes the extracted data contract: `duration` as its own column, plus a `metadata` jsonb holding… | | | | | | |
 | phase-03-videos/TD-07 | phase | Backend | Unique Video URL Identifier | decided | B (Random 11-char base64url public ID in a separate unique column) | — |
 | phase-03-videos/TD-08 | phase | Cross-layer | Streaming and Download Delivery | decided | C (Presigned URLs returned as JSON) | — |
 | phase-03-videos/TD-09 | phase | Backend | Media Access Policy in Phase 03 | decided | A (Owner-only) | — |
+|     └─ Last revision: 2026-12-15 — Defines media access before the video is ready: when the owner requests stream or download URLs… | | | | | | |
 | phase-03-videos/TD-10 | phase | Backend | Video Status Model | decided | A (Single status enum) | — |
+|     └─ Last revision: 2026-12-15 — Clarifies the Option A model implementation must follow: a single `status` column `draft` → `pro… | | | | | | |
 | phase-03-videos/TD-11 | phase | Backend | Processing Failure Handling, Retries and Idempotency | decided | A (Bounded retries + `UnrecoverableError` + terminal `failed` state) | — |
 | phase-03-videos/TD-12 | phase | Backend | Storage Layout (Buckets and Object Keys) | decided | A (Single bucket, per-video prefix keyed by internal video ID) | — |
 | phase-03-videos/TD-13 | phase | Backend | Presigned URL Endpoint Addressing (Internal vs Public Host) | decided | A (Two endpoints: internal + public) | — |
@@ -83,17 +90,27 @@ _Source files:_
 ### phase-03-videos/TD-01
 
 **Recommendation:** It is the only option with an official NestJS integration *and* a dedicated, battle-tested backend. Retries, backoff, unrecoverable errors, dedup (`jobId`) and test isolation (`prefix`) are all built in, which TD-11 and TD-15 rely on. The cost is one small Redis container, which also makes the queue observable as a separate component, as the architecture diagram and the challenge expect.
-**Libraries:** —
+**Libraries:** @nestjs/bullmq, bullmq
+
+**Revisions:**
+- 2026-12-15 — Records the libraries this decision introduces: `@nestjs/bullmq` (Nest module, `@Processor`/`WorkerHost`) and `bullmq` (`Queue`, `UnrecoverableError`, `jobId`, `prefix`). Redis is a Compose service, not an npm dependency. Rationale: the Libraries field was empty, so the library cache (`library-refs.md`) would not cover the queue (resolves IC-2).
 
 ### phase-03-videos/TD-02
 
 **Recommendation:** It is the only option that meets 10GB on both MinIO and AWS S3 while keeping every byte out of the API process. That is the core non-functional requirement of the phase. tus adds a server in the data path to obtain resumability that per-part retries already give.
-**Libraries:** —
+**Libraries:** @aws-sdk/client-s3, @aws-sdk/s3-request-presigner
+
+**Revisions:**
+- 2026-12-15 — Records the S3 SDK used by this and the related storage TDs (TD-03 `ListParts`, TD-08 presigned GET URLs, TD-13 internal/public endpoints): `@aws-sdk/client-s3` and `@aws-sdk/s3-request-presigner`. Rationale: no TD listed the storage client, so the library cache would not cover it (resolves IC-3).
+- 2026-12-15 — Defines the upload initiation order and compensation: insert the `draft` row first (its internal ID keys the storage prefix per TD-12), then call `CreateMultipartUpload`; if the storage call fails, delete the draft row and return the error, so no orphan draft remains. Rationale: the storage key depends on the internal video ID, and holding a DB transaction open across a network call is avoided (resolves AMB-2).
 
 ### phase-03-videos/TD-03
 
 **Recommendation:** It keeps the contract minimal and the API authoritative, without coupling correctness to bucket CORS or client bookkeeping. Order the operations so that a failure always leaves a retryable state: complete the object, then enqueue with a deterministic `jobId` (TD-11), then flip the status. Enqueuing is idempotent, so calling "complete" again is safe.
 **Libraries:** —
+
+**Revisions:**
+- 2026-12-15 — Adds an owner-only cancel endpoint for abandoned or unwanted uploads: valid while the video is `draft`, it calls `AbortMultipartUpload`, deletes any objects under the video's prefix (TD-12) and removes the draft row; `failed` stays reserved for processing failures. Automatic cleanup of uploads that are never completed nor cancelled is out of scope for Phase 03 and recorded as a known gap. Rationale: the abandoned-upload edge case is made explicit and testable end-to-end (resolves AMB-1).
 
 ### phase-03-videos/TD-04
 
@@ -110,6 +127,9 @@ _Source files:_
 **Recommendation:** Reading through a presigned URL avoids copying 10GB per job, which is the dominant cost at this file size. OS-packaged FFmpeg keeps the binary out of the API's dependency tree. Thumbnail frame policy: take the frame at 10% of the duration (clamped to the first second for very short clips), avoiding black intro frames, encoded as JPEG.
 **Libraries:** —
 
+**Revisions:**
+- 2026-12-15 — Fixes the extracted data contract: `duration` as its own column, plus a `metadata` jsonb holding a curated ffprobe subset (`width`, `height`, video codec, container format, bitrate); the raw ffprobe output is not stored. Rationale: the capability's "metadados" was unspecified and the Data Model needs a concrete contract (resolves AMB-4).
+
 ### phase-03-videos/TD-07
 
 **Recommendation:** It gives short, stable, collision-safe URLs that survive Phase 04 title edits. It mirrors the retry-on-unique-violation approach the project already uses for channel nicknames.
@@ -125,10 +145,16 @@ _Source files:_
 **Recommendation:** It delivers the phase's streaming and download deliverables without implementing Phase 04 or 05 scope. Later phases only add rules.
 **Libraries:** —
 
+**Revisions:**
+- 2026-12-15 — Defines media access before the video is ready: when the owner requests stream or download URLs and `status` is not `ready` (`draft`, `processing` or `failed`), the service throws a domain exception that the inherited error filter (phase-02-auth/TD-07) maps to `409 Conflict` with a `VIDEO_NOT_READY`-style code. Rationale: the not-ready case was undefined; a domain error reuses the existing error envelope (resolves AMB-3).
+
 ### phase-03-videos/TD-10
 
 **Recommendation:** Phase 04's publication flow is already planned, and separating the dimensions now avoids a restructuring migration then. The lifecycle the challenge asks for is fully represented: `status=draft` from pre-registration, and `processing_status` moving through processing to ready/failed. If staying literally close to the challenge's example matters more than Phase 04 evolution, Option A is acceptable with that cost made explicit.
 **Libraries:** —
+
+**Revisions:**
+- 2026-12-15 — Clarifies the Option A model implementation must follow: a single `status` column `draft` → `processing` → `ready` | `failed` (no `processing_status` column), plus a nullable failure-reason column. The Recommendation prose above describes Option B and does not apply. Rationale: the decision deliberately follows the challenge's literal single-field lifecycle; the Phase 04 restructuring cost is accepted (resolves IC-1).
 
 ### phase-03-videos/TD-11
 

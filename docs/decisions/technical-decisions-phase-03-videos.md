@@ -50,6 +50,10 @@ The object storage itself is **not** an open decision: it is S3-compatible (MinI
 **Recommendation:** **Option A (BullMQ on Redis)**. It is the only option with an official NestJS integration *and* a dedicated, battle-tested backend. Retries, backoff, unrecoverable errors, dedup (`jobId`) and test isolation (`prefix`) are all built in, which TD-11 and TD-15 rely on. The cost is one small Redis container, which also makes the queue observable as a separate component, as the architecture diagram and the challenge expect.
 
 **Decision:** A (BullMQ on Redis via `@nestjs/bullmq`)
+**Libraries:** @nestjs/bullmq, bullmq
+
+**Revisions:**
+- 2026-12-15 — Records the libraries this decision introduces: `@nestjs/bullmq` (Nest module, `@Processor`/`WorkerHost`) and `bullmq` (`Queue`, `UnrecoverableError`, `jobId`, `prefix`). Redis is a Compose service, not an npm dependency. Rationale: the Libraries field was empty, so the library cache (`library-refs.md`) would not cover the queue (resolves IC-2).
 
 ---
 
@@ -81,6 +85,11 @@ The object storage itself is **not** an open decision: it is S3-compatible (MinI
 **Recommendation:** **Option A (multipart + presigned part URLs)**. It is the only option that meets 10GB on both MinIO and AWS S3 while keeping every byte out of the API process. That is the core non-functional requirement of the phase. tus adds a server in the data path to obtain resumability that per-part retries already give.
 
 **Decision:** A (S3 multipart upload with presigned part URLs)
+**Libraries:** @aws-sdk/client-s3, @aws-sdk/s3-request-presigner
+
+**Revisions:**
+- 2026-12-15 — Records the S3 SDK used by this and the related storage TDs (TD-03 `ListParts`, TD-08 presigned GET URLs, TD-13 internal/public endpoints): `@aws-sdk/client-s3` and `@aws-sdk/s3-request-presigner`. Rationale: no TD listed the storage client, so the library cache would not cover it (resolves IC-3).
+- 2026-12-15 — Defines the upload initiation order and compensation: insert the `draft` row first (its internal ID keys the storage prefix per TD-12), then call `CreateMultipartUpload`; if the storage call fails, delete the draft row and return the error, so no orphan draft remains. Rationale: the storage key depends on the internal video ID, and holding a DB transaction open across a network call is avoided (resolves AMB-2).
 
 ---
 
@@ -112,6 +121,9 @@ The object storage itself is **not** an open decision: it is S3-compatible (MinI
 **Recommendation:** **Option B (complete endpoint + server-side `ListParts`)**. It keeps the contract minimal and the API authoritative, without coupling correctness to bucket CORS or client bookkeeping. Order the operations so that a failure always leaves a retryable state: complete the object, then enqueue with a deterministic `jobId` (TD-11), then flip the status. Enqueuing is idempotent, so calling "complete" again is safe.
 
 **Decision:** B (Complete endpoint + server-side `ListParts`)
+
+**Revisions:**
+- 2026-12-15 — Adds an owner-only cancel endpoint for abandoned or unwanted uploads: valid while the video is `draft`, it calls `AbortMultipartUpload`, deletes any objects under the video's prefix (TD-12) and removes the draft row; `failed` stays reserved for processing failures. Automatic cleanup of uploads that are never completed nor cancelled is out of scope for Phase 03 and recorded as a known gap. Rationale: the abandoned-upload edge case is made explicit and testable end-to-end (resolves AMB-1).
 
 ---
 
@@ -205,6 +217,9 @@ The object storage itself is **not** an open decision: it is S3-compatible (MinI
 **Recommendation:** **Option A**. Reading through a presigned URL avoids copying 10GB per job, which is the dominant cost at this file size. OS-packaged FFmpeg keeps the binary out of the API's dependency tree. Thumbnail frame policy: take the frame at 10% of the duration (clamped to the first second for very short clips), avoiding black intro frames, encoded as JPEG.
 
 **Decision:** A (System ffprobe/ffmpeg over a presigned GET URL)
+
+**Revisions:**
+- 2026-12-15 — Fixes the extracted data contract: `duration` as its own column, plus a `metadata` jsonb holding a curated ffprobe subset (`width`, `height`, video codec, container format, bitrate); the raw ffprobe output is not stored. Rationale: the capability's "metadados" was unspecified and the Data Model needs a concrete contract (resolves AMB-4).
 
 ---
 
@@ -300,6 +315,9 @@ The object storage itself is **not** an open decision: it is S3-compatible (MinI
 
 **Note:** With TD-10 decided as a single status enum, `draft` names only the pre-upload state. No publication concept exists in this phase, so the rule applies to every video regardless of `status`: only the owner of the video's channel gets its status and its stream/download URLs. Phase 04 (publication/visibility) and Phase 05 (anonymous access) relax it.
 
+**Revisions:**
+- 2026-12-15 — Defines media access before the video is ready: when the owner requests stream or download URLs and `status` is not `ready` (`draft`, `processing` or `failed`), the service throws a domain exception that the inherited error filter (phase-02-auth/TD-07) maps to `409 Conflict` with a `VIDEO_NOT_READY`-style code. Rationale: the not-ready case was undefined; a domain error reuses the existing error envelope (resolves AMB-3).
+
 ---
 
 ## TD-10: Video Status Model
@@ -327,6 +345,9 @@ The object storage itself is **not** an open decision: it is S3-compatible (MinI
 **Decision:** A (Single status enum)
 
 **Note:** The decision deliberately diverges from the Recommendation, to follow the lifecycle the phase-03 challenge statement prescribes literally: one `status` field going `draft` (pre-registered at upload start, awaiting upload) → `processing` → `ready` | `failed`, with a separate nullable column holding the failure reason. Accepted cost: when Phase 04 introduces publication, it will have to restructure this column, or add a separate publication column, with a data migration.
+
+**Revisions:**
+- 2026-12-15 — Clarifies the Option A model implementation must follow: a single `status` column `draft` → `processing` → `ready` | `failed` (no `processing_status` column), plus a nullable failure-reason column. The Recommendation prose above describes Option B and does not apply. Rationale: the decision deliberately follows the challenge's literal single-field lifecycle; the Phase 04 restructuring cost is accepted (resolves IC-1).
 
 ---
 
