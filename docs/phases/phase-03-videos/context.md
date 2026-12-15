@@ -3,13 +3,13 @@ kind: phase
 name: phase-03-videos
 sources_mtime:
   docs/project-plan.md: "2026-12-14T16:14:13.725549314-03:00"
-  docs/decisions/technical-decisions-phase-03-videos.md: "2026-12-15T17:22:51.101176541-03:00"
+  docs/decisions/technical-decisions-phase-03-videos.md: "2026-12-15T17:55:06.613155744-03:00"
   docs/decisions/technical-decisions-openapi-docs-nestjs.md: "2026-12-14T16:14:13.723360932-03:00"
   docs/phases/phase-01-configuracao-base/context.md: "2026-12-14T16:14:13.724718436-03:00"
   docs/phases/phase-02-auth/context.md: "2026-12-14T16:14:13.725014014-03:00"
   docs/phases/phase-02-auth-frontend/context.md: "2026-12-14T16:14:13.724763341-03:00"
   .claude/skills/testing-guide-nestjs-project/SKILL.md: "2026-12-14T16:14:13.661421163-03:00"
-  docs/phases/phase-03-videos/library-refs.md: "2026-12-15T17:23:58.596290642-03:00"
+  docs/phases/phase-03-videos/library-refs.md: "2026-12-15T17:56:18.791326269-03:00"
 ---
 
 # phase-03-videos — Context
@@ -50,7 +50,7 @@ sources_mtime:
 | phase-03-videos/TD-02 | phase | Cross-layer | Large-File Upload Protocol (up to 10GB) | decided | A (S3 multipart upload with presigned part URLs) | @aws-sdk/client-s3, @aws-sdk/s3-request-presigner |
 |     └─ Last revision: 2026-12-15 — Defines the upload initiation order and compensation: insert the `draft` row first (its internal… | | | | | | |
 | phase-03-videos/TD-03 | phase | Backend | Upload Completion and Processing Trigger | decided | B (Complete endpoint + server-side `ListParts`) | — |
-|     └─ Last revision: 2026-12-15 — Adds an owner-only cancel endpoint for abandoned or unwanted uploads: valid while the video is `… | | | | | | |
+|     └─ Last revision: 2026-12-15 — Replaces the completion order in the Recommendation ("complete, enqueue, then… | | | | | | |
 | phase-03-videos/TD-04 | phase | Backend | Upload Limits, Part Plan and Validation | decided | A (Declared size + server-computed part plan + post-completion verification) | — |
 | phase-03-videos/TD-05 | phase | Backend | Worker Runtime Topology | decided | A (Same NestJS codebase, separate entrypoint and Compose service) | — |
 | phase-03-videos/TD-06 | phase | Backend | Metadata Extraction and Thumbnail Generation Method | decided | A (System ffprobe/ffmpeg over a presigned GET URL) | — |
@@ -60,7 +60,7 @@ sources_mtime:
 | phase-03-videos/TD-09 | phase | Backend | Media Access Policy in Phase 03 | decided | A (Owner-only) | — |
 |     └─ Last revision: 2026-12-15 — Defines media access before the video is ready: when the owner requests stream or download URLs… | | | | | | |
 | phase-03-videos/TD-10 | phase | Backend | Video Status Model | decided | A (Single status enum) | — |
-|     └─ Last revision: 2026-12-15 — Clarifies the Option A model implementation must follow: a single `status` column `draft` → `pro… | | | | | | |
+|     └─ Last revision: 2026-12-15 — Defines the draft row created at upload initiation. Owner: `videos.channel_id`… | | | | | | |
 | phase-03-videos/TD-11 | phase | Backend | Processing Failure Handling, Retries and Idempotency | decided | A (Bounded retries + `UnrecoverableError` + terminal `failed` state) | — |
 | phase-03-videos/TD-12 | phase | Backend | Storage Layout (Buckets and Object Keys) | decided | A (Single bucket, per-video prefix keyed by internal video ID) | — |
 | phase-03-videos/TD-13 | phase | Backend | Presigned URL Endpoint Addressing (Internal vs Public Host) | decided | A (Two endpoints: internal + public) | — |
@@ -111,6 +111,7 @@ _Source files:_
 
 **Revisions:**
 - 2026-12-15 — Adds an owner-only cancel endpoint for abandoned or unwanted uploads: valid while the video is `draft`, it calls `AbortMultipartUpload`, deletes any objects under the video's prefix (TD-12) and removes the draft row; `failed` stays reserved for processing failures. Automatic cleanup of uploads that are never completed nor cancelled is out of scope for Phase 03 and recorded as a known gap. Rationale: the abandoned-upload edge case is made explicit and testable end-to-end (resolves AMB-1).
+- 2026-12-15 — Replaces the completion order in the Recommendation ("complete, enqueue, then flip"): `ListParts` + validate against the part plan (TD-04) → `CompleteMultipartUpload` → conditional `UPDATE status = 'processing' WHERE status = 'draft'` → enqueue with `jobId` = video ID (TD-11). A repeated "complete" call on a video already in `processing` skips the storage steps and only re-enqueues (deduplicated by `jobId`). The worker writes a terminal state (`ready` | `failed`) only from `processing`, so a terminal state is never overwritten. Rationale: flip before enqueue, so the worker can never finish before the status flip and have its terminal state (TD-11) overwritten by the API (resolves IC-4).
 
 ### phase-03-videos/TD-04
 
@@ -155,6 +156,7 @@ _Source files:_
 
 **Revisions:**
 - 2026-12-15 — Clarifies the Option A model implementation must follow: a single `status` column `draft` → `processing` → `ready` | `failed` (no `processing_status` column), plus a nullable failure-reason column. The Recommendation prose above describes Option B and does not apply. Rationale: the decision deliberately follows the challenge's literal single-field lifecycle; the Phase 04 restructuring cost is accepted (resolves IC-1).
+- 2026-12-15 — Defines the draft row created at upload initiation. Owner: `videos.channel_id` → `channels` (users ↔ channels is 1:1); "owner" in TD-09 (owner-only media access) and TD-03 (owner-only cancel) means `channel.user_id` equals the authenticated user. Initial fields: the initiate request carries `filename`, `size` (TD-04) and `contentType`; the draft stores `title` = filename without its extension, `description` = null, `original_filename`, `size_bytes` and `mime_type`, with `status = 'draft'`. Phase 04 edits the title. Rationale: FK to the channel, with title taken from the filename, keeps the Phase 03 contract minimal and matches the channel-centric Phase 04 (channel dashboard, public page) (resolves AMB-5).
 
 ### phase-03-videos/TD-11
 

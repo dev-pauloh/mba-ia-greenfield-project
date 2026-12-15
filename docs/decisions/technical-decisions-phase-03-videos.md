@@ -124,6 +124,7 @@ The object storage itself is **not** an open decision: it is S3-compatible (MinI
 
 **Revisions:**
 - 2026-12-15 — Adds an owner-only cancel endpoint for abandoned or unwanted uploads: valid while the video is `draft`, it calls `AbortMultipartUpload`, deletes any objects under the video's prefix (TD-12) and removes the draft row; `failed` stays reserved for processing failures. Automatic cleanup of uploads that are never completed nor cancelled is out of scope for Phase 03 and recorded as a known gap. Rationale: the abandoned-upload edge case is made explicit and testable end-to-end (resolves AMB-1).
+- 2026-12-15 — Replaces the completion order in the Recommendation ("complete, enqueue, then flip"): `ListParts` + validate against the part plan (TD-04) → `CompleteMultipartUpload` → conditional `UPDATE status = 'processing' WHERE status = 'draft'` → enqueue with `jobId` = video ID (TD-11). A repeated "complete" call on a video already in `processing` skips the storage steps and only re-enqueues (deduplicated by `jobId`). The worker writes a terminal state (`ready` | `failed`) only from `processing`, so a terminal state is never overwritten. Rationale: flip before enqueue, so the worker can never finish before the status flip and have its terminal state (TD-11) overwritten by the API (resolves IC-4).
 
 ---
 
@@ -348,6 +349,7 @@ The object storage itself is **not** an open decision: it is S3-compatible (MinI
 
 **Revisions:**
 - 2026-12-15 — Clarifies the Option A model implementation must follow: a single `status` column `draft` → `processing` → `ready` | `failed` (no `processing_status` column), plus a nullable failure-reason column. The Recommendation prose above describes Option B and does not apply. Rationale: the decision deliberately follows the challenge's literal single-field lifecycle; the Phase 04 restructuring cost is accepted (resolves IC-1).
+- 2026-12-15 — Defines the draft row created at upload initiation. Owner: `videos.channel_id` → `channels` (users ↔ channels is 1:1); "owner" in TD-09 (owner-only media access) and TD-03 (owner-only cancel) means `channel.user_id` equals the authenticated user. Initial fields: the initiate request carries `filename`, `size` (TD-04) and `contentType`; the draft stores `title` = filename without its extension, `description` = null, `original_filename`, `size_bytes` and `mime_type`, with `status = 'draft'`. Phase 04 edits the title. Rationale: FK to the channel, with title taken from the filename, keeps the Phase 03 contract minimal and matches the channel-centric Phase 04 (channel dashboard, public page) (resolves AMB-5).
 
 ---
 
