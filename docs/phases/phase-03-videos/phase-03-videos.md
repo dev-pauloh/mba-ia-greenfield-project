@@ -146,7 +146,7 @@ Deliver Upload e Processamento de Vídeos: an object storage service for videos 
 ### SI-03.5 — Endpoint POST /videos (iniciar upload)
 
 **Route:** POST /videos
-**Test Specs:** _pending /plan-test-specs_
+**Test Specs:** see `nestjs-project/specs/videos-initiate.plan.md`
 **Authorization:** Authenticated (cria o vídeo no canal do próprio usuário)
 
 **Description:** Pré-cadastra o vídeo como rascunho e devolve o plano de partes com URLs assinadas, para que um arquivo de até 10GB suba direto ao storage sem passar pela API.
@@ -185,7 +185,7 @@ Deliver Upload e Processamento de Vídeos: an object storage service for videos 
 ### SI-03.6 — Endpoint POST /videos/:publicId/complete (concluir upload)
 
 **Route:** POST /videos/:publicId/complete
-**Test Specs:** _pending /plan-test-specs_
+**Test Specs:** see `nestjs-project/specs/videos-complete.plan.md`
 **Authorization:** Owner (não-dono recebe 404)
 
 **Description:** Fecha o upload multipart com verificação no servidor, move o vídeo para `processing` e dispara o processamento assíncrono, de forma idempotente.
@@ -220,7 +220,7 @@ Deliver Upload e Processamento de Vídeos: an object storage service for videos 
 ### SI-03.7 — Endpoint DELETE /videos/:publicId/upload (cancelar upload)
 
 **Route:** DELETE /videos/:publicId/upload
-**Test Specs:** _pending /plan-test-specs_
+**Test Specs:** see `nestjs-project/specs/videos-cancel.plan.md`
 **Authorization:** Owner (não-dono recebe 404)
 
 **Description:** Permite ao dono descartar um upload abandonado ou indesejado, sem deixar multipart aberto, objetos ou rascunho órfãos.
@@ -280,7 +280,7 @@ Deliver Upload e Processamento de Vídeos: an object storage service for videos 
 ### SI-03.9 — Endpoints GET /videos/:publicId, stream-url e download-url
 
 **Route:** GET /videos/:publicId, GET /videos/:publicId/stream-url, GET /videos/:publicId/download-url
-**Test Specs:** _pending /plan-test-specs_
+**Test Specs:** see `nestjs-project/specs/videos-read-and-media-urls.plan.md`
 **Authorization:** Owner (não-dono recebe 404; URLs de mídia só com `status = 'ready'`)
 
 **Description:** Expõe ao dono o estado do vídeo, para acompanhar o processamento, e URLs assinadas de streaming e download, com bytes servidos direto pelo storage.
