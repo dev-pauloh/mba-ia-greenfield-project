@@ -191,6 +191,9 @@ The object storage itself is **not** an open decision: it is S3-compatible (MinI
 
 **Decision:** A (Same NestJS codebase, separate entrypoint and Compose service)
 
+**Revisions:**
+- 2026-12-16 — Worker build: the worker entrypoint is compiled with its own TypeScript config into a separate output directory (`dist-worker`), and the `video-worker` Compose service runs from that compiled output. Rationale: the API build uses `deleteOutDir` and the project directory is a volume shared with the `nestjs-api` container, so sharing `dist` would let an API build or `start:dev` delete files from under a running worker; a separate output also keeps "run from the build" (the src-vs-dist concern in the Recommendation) verifiable on its own.
+
 ---
 
 ## TD-06: Metadata Extraction and Thumbnail Generation Method
@@ -392,6 +395,9 @@ The object storage itself is **not** an open decision: it is S3-compatible (MinI
 
 **Note:** Under TD-10 Option A, the terminal state is `status=failed`, not `processing_status=failed` as worded in the option above, and the reason goes to the failure-reason column defined by TD-10.
 
+**Revisions:**
+- 2026-12-16 — The worker does not write the video status itself: the videos module owns the terminal transitions and exposes them as operations — `processing → ready` (with duration, metadata and thumbnail key) and `processing → failed` (with the failure reason) — each a conditional write applied only while the status is `processing`; the worker processor calls them. Rationale: status rules live in a single module (single responsibility, as the project's CLAUDE.md requires), and the `WHERE status = 'processing'` guard from the TD-03 revision is enforced in one place instead of being duplicated in the worker.
+
 ---
 
 ## TD-12: Storage Layout (Buckets and Object Keys)
@@ -422,6 +428,9 @@ The object storage itself is **not** an open decision: it is S3-compatible (MinI
 **Recommendation:** **Option A**. It is the simplest layout that supports idempotent processing and prefix cleanup. Keying by the internal video ID, not the public ID from TD-07, keeps storage independent from the URL scheme. Prefix-level policy covers the Phase 07 public-thumbnail case if it arises.
 
 **Decision:** A (Single bucket, per-video prefix keyed by internal video ID)
+
+**Revisions:**
+- 2026-12-16 — Bucket provisioning: the API's storage module ensures its configured bucket exists when it initializes (checks for it and creates it only if missing), so the media bucket and the dedicated test bucket (TD-15) are both provisioned by the application; there is no separate `minio-init` service in Compose. Rationale: `docker compose up -d` brings up a working stack with no extra container or startup ordering, the test bucket needs no separate setup script, and the check is idempotent, so it is harmless where the bucket is provisioned externally (e.g. S3 in production).
 
 ---
 
