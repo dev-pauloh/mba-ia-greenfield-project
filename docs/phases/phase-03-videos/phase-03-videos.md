@@ -33,13 +33,13 @@ Deliver Upload e Processamento de Vídeos: an object storage service for videos 
 |-------|------|-------------|
 | id | uuid | PK, generated — internal ID; keys the storage prefix *(per phase-03-videos/TD-12)* and is the queue `jobId` *(per phase-03-videos/TD-03, TD-11)*; never exposed in URLs |
 | public_id | varchar(11) | unique, not null — random 11-char base64url identifier used in every video URL; generated on insert, retried on unique violation *(per phase-03-videos/TD-07)* |
-| channel_id | uuid | FK → `channels.id`, not null — owning channel; "owner" = `channel.user_id` equals the authenticated user *(per phase-03-videos/TD-10 revision)* |
-| title | varchar(255) | not null — initialized as `filename` without its extension; edited in Phase 04 *(per phase-03-videos/TD-10 revision)* |
+| channel_id | uuid | FK → `channels.id`, not null, `ON DELETE RESTRICT` (no phase deletes channels yet) — owning channel; "owner" = `channel.user_id` equals the authenticated user *(per phase-03-videos/TD-10 revision)* |
+| title | varchar(255) | not null — initialized as `filename` without its extension, or the whole `filename` when stripping the extension leaves it empty (e.g. `.mp4`); edited in Phase 04 *(per phase-03-videos/TD-10 revision)* |
 | description | text | nullable — `null` at pre-registration *(per phase-03-videos/TD-10 revision)* |
 | status | enum `videos_status_enum` (`draft`, `processing`, `ready`, `failed`) | not null, default `draft` — single lifecycle column `draft` → `processing` → `ready` \| `failed` *(per phase-03-videos/TD-10)* |
 | failure_reason | text | nullable — set only when `status = 'failed'` *(per phase-03-videos/TD-10 revision, TD-11)* |
 | original_filename | varchar(255) | not null — `filename` from the initiate request *(per phase-03-videos/TD-10 revision)* |
-| size_bytes | bigint | not null — declared `size`, 1 … 10 GiB (10737418240) *(per phase-03-videos/TD-04, TD-10 revision)* |
+| size_bytes | bigint | not null — declared `size`, 1 … 10 GiB (10737418240); the entity maps it with a column transformer to `number` (the `pg` driver returns `bigint` as string; 10 GiB is far below `Number.MAX_SAFE_INTEGER`) *(per phase-03-videos/TD-04, TD-10 revision)* |
 | mime_type | varchar(255) | not null — `contentType` from the initiate request *(per phase-03-videos/TD-10 revision)* |
 | upload_id | varchar(1024) | nullable — S3 multipart `UploadId` returned by `CreateMultipartUpload`; required by `ListParts` / `CompleteMultipartUpload` / `AbortMultipartUpload` *(per phase-03-videos/TD-02, TD-03)* |
 | storage_key | varchar(1024) | not null — object key of the original file: `{id}/original` *(per phase-03-videos/TD-12)* |
@@ -58,6 +58,8 @@ Deliver Upload e Processamento de Vídeos: an object storage service for videos 
 
 All endpoints are protected by the global JWT guard (no `@Public()`): `Authorization: Bearer <access_token>` is required on every request. Error bodies use the inherited envelope `{ statusCode, error, message }` *(per phase-02-auth/TD-07)*. Response bodies follow the project's snake_case field convention.
 
+Presigned URLs returned to clients are signed against the **public** storage endpoint (a config value), and server-side storage calls use the **internal** endpoint (the Compose service name) *(per phase-03-videos/TD-13)*. The signature covers the `Host` header, so the host cannot be rewritten after signing. In the test environment the public endpoint is set to the internal service URL (`http://minio:9000`), so e2e tests running inside the `nestjs-api` container can reach the URLs they receive.
+
 #### POST /videos (SI-03.5)
 
 Initiates an upload: pre-registers the video as a draft, opens the S3 multipart upload and returns one presigned `UploadPart` URL per part. The file bytes never pass through the API; the client PUTs each part directly to storage *(per phase-03-videos/TD-02)*.
@@ -74,11 +76,11 @@ Initiates an upload: pre-registers the video as a draft, opens the S3 multipart 
 **Response 201:**
 - public_id: string (11-char base64url)
 - status: `"draft"`
-- part_size: integer — fixed 67108864 bytes (64 MiB) *(per phase-03-videos/TD-04)*
-- part_count: integer — `ceil(size / part_size)` (≤ 160 for 10 GiB)
-- parts: array of `{ part_number: integer (1-based), url: string }` — presigned `UploadPart` URLs signed against the **public** storage endpoint *(per phase-03-videos/TD-13)*, TTL from config
+- part_size: integer — part size from config, default 67108864 bytes (64 MiB); the test environment uses 5242880 (5 MiB, the S3 minimum) so multipart tests need only a few MiB *(per phase-03-videos/TD-04: limit values belong in config/constants)*
+- part_count: integer — `ceil(size / part_size)` (≤ 160 for 10 GiB at the default part size)
+- parts: array of `{ part_number: integer (1-based), url: string }` — presigned `UploadPart` URLs signed against the **public** storage endpoint *(per phase-03-videos/TD-13)*. TTL from config, default 24 h. URLs are not re-issued: if they expire before the upload finishes, the client cancels and starts over (known gap)
 
-**Behavior:** insert the draft row first (its `id` keys the storage prefix), then call `CreateMultipartUpload` on `storage_key`; if the storage call fails, delete the draft row and return the error, leaving no orphan draft *(per phase-03-videos/TD-02 revision)*.
+**Behavior:** insert the draft row first (its `id` keys the storage prefix), then call `CreateMultipartUpload` on `storage_key` with `ContentType` = `contentType`, so storage serves the object with the declared media type; if the storage call fails, delete the draft row and return the error, leaving no orphan draft *(per phase-03-videos/TD-02 revision)*.
 
 **Error responses:**
 - 400 VALIDATION_ERROR: body fails validation (missing field, `size` > 10 GiB or < 1, `filename` too long)
@@ -183,7 +185,7 @@ Returns a presigned GET URL that makes the browser save the file.
 - Authorization: Bearer <access_token>
 
 **Response 200:**
-- url: string — presigned `GetObject` URL for `storage_key` with `ResponseContentDisposition: attachment; filename="{original_filename}"`, signed against the **public** storage endpoint *(per phase-03-videos/TD-08, TD-13)*
+- url: string — presigned `GetObject` URL for `storage_key` with `ResponseContentDisposition: attachment; filename="{ASCII fallback}"; filename*=UTF-8''{percent-encoded original_filename}` (RFC 6266 / RFC 5987, so accents and quotes in names survive), signed against the **public** storage endpoint *(per phase-03-videos/TD-08, TD-13)*
 - expires_at: string (ISO-8601) — TTL of minutes, from config *(per phase-03-videos/TD-08)*
 
 **Error responses:**
@@ -197,6 +199,7 @@ Returns a presigned GET URL that makes the browser save the file.
 
 - `filename`: required, string, length 1–255
 - `size`: required, integer, min 1, max 10737418240 (limit kept in config/constants, not scattered) *(per phase-03-videos/TD-04)*
+- Part size (not a request field): from config, default 64 MiB, minimum 5 MiB (S3 lower bound for every part except the last) *(per phase-03-videos/TD-04)*
 - `contentType`: required, string, length 1–255
 - `publicId` (path): 11-char base64url; any other value resolves to 404 VIDEO_NOT_FOUND
 
@@ -249,7 +252,7 @@ Domain errors extend the existing `DomainException` (`errorCode`, `httpStatus`, 
 4. Conditional `UPDATE ... SET status = 'ready', duration, metadata, thumbnail_key WHERE status = 'processing'` *(per phase-03-videos/TD-03 revision)*.
 
 **On success:** `status = 'ready'` with `duration`, `metadata` and `thumbnail_key` persisted.
-**On failure:** permanent errors (ffprobe finds no decodable video stream) throw `UnrecoverableError` and skip retries; transient errors retry up to `attempts`. When the job fails for good, conditional `UPDATE ... SET status = 'failed', failure_reason WHERE status = 'processing'` *(per phase-03-videos/TD-10, TD-11)*. No automatic reprocessing after `failed`.
+**On failure:** permanent errors (ffprobe finds no decodable video stream) throw `UnrecoverableError` and skip retries; transient errors retry up to `attempts`. BullMQ emits the worker `failed` event on **every** failed attempt, so the handler treats the failure as final only when the error is an `UnrecoverableError` or `job.attemptsMade >= job.opts.attempts` (a job that exceeds the stalled limit after a worker crash also arrives here). On the final failure only, conditional `UPDATE ... SET status = 'failed', failure_reason WHERE status = 'processing'` *(per phase-03-videos/TD-10, TD-11)*. No automatic reprocessing after `failed`.
 **Delivery semantics:** at-least-once; processing is idempotent (deterministic keys, same row fields overwritten, terminal state never overwritten) *(per phase-03-videos/TD-11)*
 
 ---
