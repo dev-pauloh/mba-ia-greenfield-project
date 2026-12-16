@@ -40,10 +40,10 @@ Deliver Upload e Processamento de Vídeos: an object storage service for videos 
 | failure_reason | text | nullable — set only when `status = 'failed'` *(per phase-03-videos/TD-10 revision, TD-11)* |
 | original_filename | varchar(255) | not null — `filename` from the initiate request *(per phase-03-videos/TD-10 revision)* |
 | size_bytes | bigint | not null — declared `size`, 1 … 10 GiB (10737418240); the entity maps it with a column transformer to `number` (the `pg` driver returns `bigint` as string; 10 GiB is far below `Number.MAX_SAFE_INTEGER`) *(per phase-03-videos/TD-04, TD-10 revision)* |
-| mime_type | varchar(255) | not null — `contentType` from the initiate request *(per phase-03-videos/TD-10 revision)* |
+| mime_type | varchar(255) | not null — `content_type` from the initiate request *(per phase-03-videos/TD-10 revisions)* |
 | upload_id | varchar(1024) | nullable — S3 multipart `UploadId` returned by `CreateMultipartUpload`; required by `ListParts` / `CompleteMultipartUpload` / `AbortMultipartUpload` *(per phase-03-videos/TD-02, TD-03)* |
-| storage_key | varchar(1024) | not null — object key of the original file: `{id}/original` *(per phase-03-videos/TD-12)* |
-| thumbnail_key | varchar(1024) | nullable — object key of the JPEG thumbnail: `{id}/thumbnail.jpg`; set when processing succeeds *(per phase-03-videos/TD-06, TD-12)* |
+| storage_key | varchar(1024) | not null — object key of the original file: `videos/{id}/original` *(per phase-03-videos/TD-12)* |
+| thumbnail_key | varchar(1024) | nullable — object key of the JPEG thumbnail: `videos/{id}/thumbnail.jpg`; set when processing succeeds *(per phase-03-videos/TD-06, TD-12)* |
 | duration | double precision | nullable — duration in seconds from ffprobe; set when processing succeeds *(per phase-03-videos/TD-06 revision)* |
 | metadata | jsonb | nullable — curated ffprobe subset `{ "width", "height", "video_codec", "container_format", "bitrate" }`; raw ffprobe output is not stored *(per phase-03-videos/TD-06 revision)* |
 | created_at | timestamptz | default now() |
@@ -52,13 +52,13 @@ Deliver Upload e Processamento de Vídeos: an object storage service for videos 
 **Relations:** `Channel` has many `Video` (one-to-many); `Video` belongs to one `Channel` (many-to-one via `channel_id`).
 **Indexes:** unique on `public_id`; index on `channel_id`.
 **Status transitions (conditional writes):** API `draft → processing` only `WHERE status = 'draft'` *(per phase-03-videos/TD-03 revision)*; worker `processing → ready | failed` only `WHERE status = 'processing'` *(per phase-03-videos/TD-03 revision, TD-11)*. The cancel flow deletes the row while `status = 'draft'` *(per phase-03-videos/TD-03 revision)*.
-**Storage layout:** single bucket (name from config); every object of a video lives under the prefix `{id}/` *(per phase-03-videos/TD-12)*.
+**Storage layout:** single bucket (name from config, e.g. `streamtube-media`; tests use a dedicated test bucket *(per phase-03-videos/TD-15)*); every object of a video lives under the prefix `videos/{id}/`; the original filename is stored only in the DB *(per phase-03-videos/TD-12)*.
 
 ### API Contracts
 
-All endpoints are protected by the global JWT guard (no `@Public()`): `Authorization: Bearer <access_token>` is required on every request. Error bodies use the inherited envelope `{ statusCode, error, message }` *(per phase-02-auth/TD-07)*. Response bodies follow the project's snake_case field convention.
+All endpoints are protected by the global JWT guard (no `@Public()`): `Authorization: Bearer <access_token>` is required on every request. Error bodies use the inherited envelope `{ statusCode, error, message }` *(per phase-02-auth/TD-07)*. Request and response bodies follow the project's snake_case field convention (as `new_password`, `refresh_token`, `access_token` in the auth module) *(per phase-03-videos/TD-08, TD-10 revisions)*.
 
-Presigned URLs returned to clients are signed against the **public** storage endpoint (a config value), and server-side storage calls use the **internal** endpoint (the Compose service name) *(per phase-03-videos/TD-13)*. The signature covers the `Host` header, so the host cannot be rewritten after signing. In the test environment the public endpoint is set to the internal service URL (`http://minio:9000`), so e2e tests running inside the `nestjs-api` container can reach the URLs they receive.
+Presigned URLs returned to clients are signed against the **public** storage endpoint `S3_PUBLIC_ENDPOINT` (e.g. `http://localhost:9000` in dev), and server-side storage calls use the **internal** endpoint `S3_ENDPOINT` (`http://minio:9000`, the Compose service name) *(per phase-03-videos/TD-13)*. The signature covers the `Host` header, so the host cannot be rewritten after signing. In the test environment the public endpoint is set to the internal service URL (`http://minio:9000`), so e2e tests running inside the `nestjs-api` container can reach the URLs they receive.
 
 #### POST /videos (SI-03.5)
 
@@ -71,7 +71,7 @@ Initiates an upload: pre-registers the video as a draft, opens the S3 multipart 
 **Request body:**
 - filename: string, required — 1 to 255 characters
 - size: integer, required — file size in bytes, min 1, max 10737418240 (10 GiB) *(per phase-03-videos/TD-04)*
-- contentType: string, required — 1 to 255 characters
+- content_type: string, required — one of the video MIME allowlist `video/mp4`, `video/quicktime`, `video/webm`, `video/x-matroska` *(per phase-03-videos/TD-04)*; ffprobe in the worker stays the source of truth for "is it a video" *(per phase-03-videos/TD-04, TD-06)*
 
 **Response 201:**
 - public_id: string (11-char base64url)
@@ -80,10 +80,10 @@ Initiates an upload: pre-registers the video as a draft, opens the S3 multipart 
 - part_count: integer — `ceil(size / part_size)` (≤ 160 for 10 GiB at the default part size)
 - parts: array of `{ part_number: integer (1-based), url: string }` — presigned `UploadPart` URLs signed against the **public** storage endpoint *(per phase-03-videos/TD-13)*. TTL from config, default 24 h. URLs are not re-issued: if they expire before the upload finishes, the client cancels and starts over (known gap)
 
-**Behavior:** insert the draft row first (its `id` keys the storage prefix), then call `CreateMultipartUpload` on `storage_key` with `ContentType` = `contentType`, so storage serves the object with the declared media type; if the storage call fails, delete the draft row and return the error, leaving no orphan draft *(per phase-03-videos/TD-02 revision)*.
+**Behavior:** insert the draft row first (its `id` keys the storage prefix), then call `CreateMultipartUpload` on `storage_key` with `ContentType` = `content_type`, so storage serves the object with the declared media type; if the storage call fails, delete the draft row and return the error, leaving no orphan draft *(per phase-03-videos/TD-02 revision)*.
 
 **Error responses:**
-- 400 VALIDATION_ERROR: body fails validation (missing field, `size` > 10 GiB or < 1, `filename` too long)
+- 400 VALIDATION_ERROR: body fails validation (missing field, `size` > 10 GiB or < 1, `filename` too long, `content_type` outside the allowlist)
 - 401 (guard): missing or invalid access token
 - 500: storage call failed after the compensation (draft deleted)
 
@@ -121,7 +121,7 @@ Cancels an abandoned or unwanted upload *(per phase-03-videos/TD-03 revision)*.
 **Request headers:**
 - Authorization: Bearer <access_token>
 
-**Behavior:** valid only while `status = 'draft'`: `AbortMultipartUpload` → delete every object under the prefix `{id}/` → delete the draft row.
+**Behavior:** valid only while `status = 'draft'`: `AbortMultipartUpload` → delete every object under the prefix `videos/{id}/` → delete the draft row.
 
 **Response 204:** No content.
 
@@ -200,7 +200,7 @@ Returns a presigned GET URL that makes the browser save the file.
 - `filename`: required, string, length 1–255
 - `size`: required, integer, min 1, max 10737418240 (limit kept in config/constants, not scattered) *(per phase-03-videos/TD-04)*
 - Part size (not a request field): from config, default 64 MiB, minimum 5 MiB (S3 lower bound for every part except the last) *(per phase-03-videos/TD-04)*
-- `contentType`: required, string, length 1–255
+- `content_type`: required, one of `video/mp4`, `video/quicktime`, `video/webm`, `video/x-matroska` (allowlist kept in config/constants) *(per phase-03-videos/TD-04)*
 - `publicId` (path): 11-char base64url; any other value resolves to 404 VIDEO_NOT_FOUND
 
 ### Authorization Matrix
@@ -248,7 +248,7 @@ Domain errors extend the existing `DomainException` (`errorCode`, `httpStatus`, 
 **Processing:**
 1. Load the video by `videoId`; if `status` is not `processing`, finish without changes (redelivery after a terminal state).
 2. Run `ffprobe` against a presigned GET URL signed for the **internal** storage endpoint (no local copy of the file) *(per phase-03-videos/TD-06, TD-13)*; extract `duration` and the curated `metadata` subset *(per phase-03-videos/TD-06 revision)*.
-3. Run `ffmpeg` to capture the frame at 10% of the duration (clamped to the first second for very short clips), encoded as JPEG, and upload it to `thumbnail_key` = `{id}/thumbnail.jpg` (deterministic key, overwritten on re-run) *(per phase-03-videos/TD-06, TD-12)*.
+3. Run `ffmpeg` to capture the frame at 10% of the duration (clamped to the first second for very short clips), encoded as JPEG, and upload it to `thumbnail_key` = `videos/{id}/thumbnail.jpg` (deterministic key, overwritten on re-run) *(per phase-03-videos/TD-06, TD-12)*.
 4. Conditional `UPDATE ... SET status = 'ready', duration, metadata, thumbnail_key WHERE status = 'processing'` *(per phase-03-videos/TD-03 revision)*.
 
 **On success:** `status = 'ready'` with `duration`, `metadata` and `thumbnail_key` persisted.

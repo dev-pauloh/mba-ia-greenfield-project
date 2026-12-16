@@ -157,6 +157,9 @@ The object storage itself is **not** an open decision: it is S3-compatible (MinI
 
 **Decision:** A (Declared size + server-computed part plan + post-completion verification)
 
+**Revisions:**
+- 2026-12-16 — Defines the outcome of the post-completion verification: when `HeadObject` reports a size different from the declared size, the API deletes the object and removes the draft row (same cleanup as the cancel flow in TD-03) and responds `409 UPLOAD_INCOMPLETE`; there is no `draft → failed` transition. Request field names follow the TD-10 revisions (`filename`, `size`, `content_type`), replacing `fileName` / `sizeBytes` / `contentType` in Option A above. Rationale: the multipart upload no longer exists after completion, so the client cannot resend parts and must start over; `failed` stays reserved for processing failures, keeping the TD-10 / TD-11 lifecycle intact.
+
 ---
 
 ## TD-05: Worker Runtime Topology
@@ -284,6 +287,9 @@ The object storage itself is **not** an open decision: it is S3-compatible (MinI
 
 **Decision:** C (Presigned URLs returned as JSON)
 
+**Revisions:**
+- 2026-12-16 — Response fields follow the project's snake_case convention: the stream and download URL endpoints return `{ url, expires_at }`, replacing `expiresAt` in Option C above. Rationale: the existing API uses snake_case in requests and responses (`new_password`, `refresh_token`, `access_token`), and one convention across the API is the standard practice.
+
 ---
 
 ## TD-09: Media Access Policy in Phase 03
@@ -318,6 +324,7 @@ The object storage itself is **not** an open decision: it is S3-compatible (MinI
 
 **Revisions:**
 - 2026-12-15 — Defines media access before the video is ready: when the owner requests stream or download URLs and `status` is not `ready` (`draft`, `processing` or `failed`), the service throws a domain exception that the inherited error filter (phase-02-auth/TD-07) maps to `409 Conflict` with a `VIDEO_NOT_READY`-style code. Rationale: the not-ready case was undefined; a domain error reuses the existing error envelope (resolves AMB-3).
+- 2026-12-16 — Defines the response for a non-owner: every video request (`GET /videos/:publicId`, complete, cancel, stream and download URLs) from an authenticated user who does not own the video returns `404 VIDEO_NOT_FOUND`, the same as a nonexistent video. Rationale: in Phase 03 every video is owner-only, so to anyone else it does not exist; masking it as 404 avoids `publicId` enumeration and stays valid for drafts once Phase 04 publishes videos.
 
 ---
 
@@ -350,6 +357,7 @@ The object storage itself is **not** an open decision: it is S3-compatible (MinI
 **Revisions:**
 - 2026-12-15 — Clarifies the Option A model implementation must follow: a single `status` column `draft` → `processing` → `ready` | `failed` (no `processing_status` column), plus a nullable failure-reason column. The Recommendation prose above describes Option B and does not apply. Rationale: the decision deliberately follows the challenge's literal single-field lifecycle; the Phase 04 restructuring cost is accepted (resolves IC-1).
 - 2026-12-15 — Defines the draft row created at upload initiation. Owner: `videos.channel_id` → `channels` (users ↔ channels is 1:1); "owner" in TD-09 (owner-only media access) and TD-03 (owner-only cancel) means `channel.user_id` equals the authenticated user. Initial fields: the initiate request carries `filename`, `size` (TD-04) and `contentType`; the draft stores `title` = filename without its extension, `description` = null, `original_filename`, `size_bytes` and `mime_type`, with `status = 'draft'`. Phase 04 edits the title. Rationale: FK to the channel, with title taken from the filename, keeps the Phase 03 contract minimal and matches the channel-centric Phase 04 (channel dashboard, public page) (resolves AMB-5).
+- 2026-12-16 — The initiate request field is `content_type`, replacing `contentType` in the revision above (`filename` and `size` are unchanged). Rationale: the existing API uses snake_case in requests and responses (`new_password`, `refresh_token`, `access_token`), and one convention across the API is the standard practice.
 
 ---
 

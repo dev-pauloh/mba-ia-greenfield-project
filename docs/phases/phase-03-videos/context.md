@@ -3,7 +3,7 @@ kind: phase
 name: phase-03-videos
 sources_mtime:
   docs/project-plan.md: "2026-12-14T16:14:13.725549314-03:00"
-  docs/decisions/technical-decisions-phase-03-videos.md: "2026-12-15T17:55:06.613155744-03:00"
+  docs/decisions/technical-decisions-phase-03-videos.md: "2026-12-16T14:40:54.653885813-03:00"
   docs/decisions/technical-decisions-openapi-docs-nestjs.md: "2026-12-14T16:14:13.723360932-03:00"
   docs/phases/phase-01-configuracao-base/context.md: "2026-12-14T16:14:13.724718436-03:00"
   docs/phases/phase-02-auth/context.md: "2026-12-14T16:14:13.725014014-03:00"
@@ -52,15 +52,17 @@ sources_mtime:
 | phase-03-videos/TD-03 | phase | Backend | Upload Completion and Processing Trigger | decided | B (Complete endpoint + server-side `ListParts`) | — |
 |     └─ Last revision: 2026-12-15 — Replaces the completion order in the Recommendation ("complete, enqueue, then… | | | | | | |
 | phase-03-videos/TD-04 | phase | Backend | Upload Limits, Part Plan and Validation | decided | A (Declared size + server-computed part plan + post-completion verification) | — |
+|     └─ Last revision: 2026-12-16 — Defines the outcome of the post-completion verification: when `HeadObject` reports a si… | | | | | | |
 | phase-03-videos/TD-05 | phase | Backend | Worker Runtime Topology | decided | A (Same NestJS codebase, separate entrypoint and Compose service) | — |
 | phase-03-videos/TD-06 | phase | Backend | Metadata Extraction and Thumbnail Generation Method | decided | A (System ffprobe/ffmpeg over a presigned GET URL) | — |
 |     └─ Last revision: 2026-12-15 — Fixes the extracted data contract: `duration` as its own column, plus a `metadata` jsonb holding… | | | | | | |
 | phase-03-videos/TD-07 | phase | Backend | Unique Video URL Identifier | decided | B (Random 11-char base64url public ID in a separate unique column) | — |
 | phase-03-videos/TD-08 | phase | Cross-layer | Streaming and Download Delivery | decided | C (Presigned URLs returned as JSON) | — |
+|     └─ Last revision: 2026-12-16 — Response fields follow the project's snake_case convention: the stream and download URL… | | | | | | |
 | phase-03-videos/TD-09 | phase | Backend | Media Access Policy in Phase 03 | decided | A (Owner-only) | — |
-|     └─ Last revision: 2026-12-15 — Defines media access before the video is ready: when the owner requests stream or download URLs… | | | | | | |
+|     └─ Last revision: 2026-12-16 — Defines the response for a non-owner: every video request (`GET /videos/:publicId`, com… | | | | | | |
 | phase-03-videos/TD-10 | phase | Backend | Video Status Model | decided | A (Single status enum) | — |
-|     └─ Last revision: 2026-12-15 — Defines the draft row created at upload initiation. Owner: `videos.channel_id`… | | | | | | |
+|     └─ Last revision: 2026-12-16 — The initiate request field is `content_type`, replacing `contentType` in the revision a… | | | | | | |
 | phase-03-videos/TD-11 | phase | Backend | Processing Failure Handling, Retries and Idempotency | decided | A (Bounded retries + `UnrecoverableError` + terminal `failed` state) | — |
 | phase-03-videos/TD-12 | phase | Backend | Storage Layout (Buckets and Object Keys) | decided | A (Single bucket, per-video prefix keyed by internal video ID) | — |
 | phase-03-videos/TD-13 | phase | Backend | Presigned URL Endpoint Addressing (Internal vs Public Host) | decided | A (Two endpoints: internal + public) | — |
@@ -118,6 +120,9 @@ _Source files:_
 **Recommendation:** It is the only option that actually enforces 10GB with multipart. The fixed 64 MiB part size keeps the URL count small (≤160) and far from both S3 bounds (5 MiB minimum part size, 10,000 parts maximum). The limit values belong in config/constants, not scattered across files.
 **Libraries:** —
 
+**Revisions:**
+- 2026-12-16 — Defines the outcome of the post-completion verification: when `HeadObject` reports a size different from the declared size, the API deletes the object and removes the draft row (same cleanup as the cancel flow in TD-03) and responds `409 UPLOAD_INCOMPLETE`; there is no `draft → failed` transition. Request field names follow the TD-10 revisions (`filename`, `size`, `content_type`), replacing `fileName` / `sizeBytes` / `contentType` in Option A above. Rationale: the multipart upload no longer exists after completion, so the client cannot resend parts and must start over; `failed` stays reserved for processing failures, keeping the TD-10 / TD-11 lifecycle intact.
+
 ### phase-03-videos/TD-05
 
 **Recommendation:** It matches the architecture (separate container) while keeping a single codebase, test suite and Definition of Done pass. The src-vs-dist concern is a known project gotcha (`nest-cli.json` assets), handled by building and running the worker from the compiled output.
@@ -141,6 +146,9 @@ _Source files:_
 **Recommendation:** It keeps the API out of the data path, as the architecture diagram expects, gets Range/206 from storage for free, and works with the project's Bearer-token auth, where a redirect into `<video src>` cannot. Use a TTL of a few hours for stream URLs and minutes for download URLs, kept in config.
 **Libraries:** —
 
+**Revisions:**
+- 2026-12-16 — Response fields follow the project's snake_case convention: the stream and download URL endpoints return `{ url, expires_at }`, replacing `expiresAt` in Option C above. Rationale: the existing API uses snake_case in requests and responses (`new_password`, `refresh_token`, `access_token`), and one convention across the API is the standard practice.
+
 ### phase-03-videos/TD-09
 
 **Recommendation:** It delivers the phase's streaming and download deliverables without implementing Phase 04 or 05 scope. Later phases only add rules.
@@ -148,6 +156,7 @@ _Source files:_
 
 **Revisions:**
 - 2026-12-15 — Defines media access before the video is ready: when the owner requests stream or download URLs and `status` is not `ready` (`draft`, `processing` or `failed`), the service throws a domain exception that the inherited error filter (phase-02-auth/TD-07) maps to `409 Conflict` with a `VIDEO_NOT_READY`-style code. Rationale: the not-ready case was undefined; a domain error reuses the existing error envelope (resolves AMB-3).
+- 2026-12-16 — Defines the response for a non-owner: every video request (`GET /videos/:publicId`, complete, cancel, stream and download URLs) from an authenticated user who does not own the video returns `404 VIDEO_NOT_FOUND`, the same as a nonexistent video. Rationale: in Phase 03 every video is owner-only, so to anyone else it does not exist; masking it as 404 avoids `publicId` enumeration and stays valid for drafts once Phase 04 publishes videos.
 
 ### phase-03-videos/TD-10
 
@@ -157,6 +166,7 @@ _Source files:_
 **Revisions:**
 - 2026-12-15 — Clarifies the Option A model implementation must follow: a single `status` column `draft` → `processing` → `ready` | `failed` (no `processing_status` column), plus a nullable failure-reason column. The Recommendation prose above describes Option B and does not apply. Rationale: the decision deliberately follows the challenge's literal single-field lifecycle; the Phase 04 restructuring cost is accepted (resolves IC-1).
 - 2026-12-15 — Defines the draft row created at upload initiation. Owner: `videos.channel_id` → `channels` (users ↔ channels is 1:1); "owner" in TD-09 (owner-only media access) and TD-03 (owner-only cancel) means `channel.user_id` equals the authenticated user. Initial fields: the initiate request carries `filename`, `size` (TD-04) and `contentType`; the draft stores `title` = filename without its extension, `description` = null, `original_filename`, `size_bytes` and `mime_type`, with `status = 'draft'`. Phase 04 edits the title. Rationale: FK to the channel, with title taken from the filename, keeps the Phase 03 contract minimal and matches the channel-centric Phase 04 (channel dashboard, public page) (resolves AMB-5).
+- 2026-12-16 — The initiate request field is `content_type`, replacing `contentType` in the revision above (`filename` and `size` are unchanged). Rationale: the existing API uses snake_case in requests and responses (`new_password`, `refresh_token`, `access_token`), and one convention across the API is the standard practice.
 
 ### phase-03-videos/TD-11
 
