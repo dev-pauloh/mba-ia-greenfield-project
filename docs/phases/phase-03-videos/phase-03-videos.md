@@ -3,9 +3,9 @@ kind: phase
 name: phase-03-videos
 test_specs_aware: true
 sources_mtime:
-  docs/phases/phase-03-videos/context.md: "2026-12-16T14:43:53.280357008-03:00"
+  docs/phases/phase-03-videos/context.md: "2026-12-16T15:27:39.967562311-03:00"
   docs/phases/phase-03-videos/library-refs.md: "2026-12-15T17:56:18.791326269-03:00"
-  docs/decisions/technical-decisions-phase-03-videos.md: "2026-12-16T14:40:54.653885813-03:00"
+  docs/decisions/technical-decisions-phase-03-videos.md: "2026-12-16T15:20:29.869014096-03:00"
   docs/decisions/technical-decisions-openapi-docs-nestjs.md: "2026-12-14T16:14:13.723360932-03:00"
 ---
 
@@ -26,9 +26,9 @@ Deliver Upload e Processamento de Vídeos: an object storage service for videos 
 **Technical actions:**
 
 1. Instalar `@nestjs/bullmq`, `bullmq`, `@aws-sdk/client-s3` e `@aws-sdk/s3-request-presigner` em `nestjs-project/package.json` (per `phase-03-videos/TD-01`, `phase-03-videos/TD-02`).
-2. Adicionar a `nestjs-project/compose.yaml` o serviço `minio` com imagem Chainguard fixada por digest (`cgr.dev/chainguard/minio@sha256:…`), volume de dados e healthcheck (per `phase-03-videos/TD-14`), e o serviço `redis` iniciado com `--maxmemory-policy noeviction` (per `phase-03-videos/TD-01`); `nestjs-api` passa a depender de ambos por nome de serviço.
+2. Adicionar a `nestjs-project/compose.yaml` o serviço `minio` com imagem Chainguard fixada por digest (`cgr.dev/chainguard/minio@sha256:…`), volume de dados e healthcheck (per `phase-03-videos/TD-14`), e o serviço `redis` iniciado com `--maxmemory-policy noeviction` (per `phase-03-videos/TD-01`); `nestjs-api` passa a depender de ambos por nome de serviço. Nenhum serviço `minio-init`: o bucket é garantido pela aplicação em SI-03.3 (per `phase-03-videos/TD-12`).
 3. Incluir `ffmpeg` (traz `ffprobe`) no `apt install` de `nestjs-project/Dockerfile.dev`, para que o worker e os testes do worker rodem na mesma imagem (per `phase-03-videos/TD-06`, `phase-03-videos/TD-15`).
-4. Criar `src/config/storage.config.ts` (`S3_ENDPOINT`, `S3_PUBLIC_ENDPOINT`, `S3_REGION`, `S3_ACCESS_KEY`, `S3_SECRET_KEY`, `S3_BUCKET`) (per `phase-03-videos/TD-13`, `phase-03-videos/TD-12`), `src/config/queue.config.ts` (`REDIS_HOST`, `REDIS_PORT`, `QUEUE_PREFIX`) (per `phase-03-videos/TD-01`, `phase-03-videos/TD-15`) e `src/config/videos.config.ts` (tamanho máximo 10737418240, `UPLOAD_PART_SIZE` default 67108864 com mínimo 5242880, allowlist de MIME, TTLs das URLs de parte, stream e download) (per `phase-03-videos/TD-04`, `phase-03-videos/TD-08`), todos com `registerAs` e as chaves validadas em `src/config/env.validation.ts` (per `phase-01-configuracao-base/TD-02`, `phase-01-configuracao-base/TD-03`).
+4. Criar `src/config/storage.config.ts` (`S3_ENDPOINT`, `S3_PUBLIC_ENDPOINT`, `S3_REGION`, `S3_ACCESS_KEY`, `S3_SECRET_KEY`, `S3_BUCKET`) (per `phase-03-videos/TD-13`, `phase-03-videos/TD-12`), `src/config/queue.config.ts` (`REDIS_HOST`, `REDIS_PORT`, `QUEUE_PREFIX`, `QUEUE_BACKOFF_DELAY_MS` — delay base do backoff exponencial, menor no ambiente de teste) (per `phase-03-videos/TD-01`, `phase-03-videos/TD-15`) e `src/config/videos.config.ts` (tamanho máximo 10737418240, `UPLOAD_PART_SIZE` default 67108864 com mínimo 5242880, allowlist de MIME, TTLs das URLs de parte, stream e download) (per `phase-03-videos/TD-04`, `phase-03-videos/TD-08`), todos com `registerAs` e as chaves validadas em `src/config/env.validation.ts` (per `phase-01-configuracao-base/TD-02`, `phase-01-configuracao-base/TD-03`).
 5. Atualizar `nestjs-project/.env.example` com as novas chaves usando nomes de serviço Compose como host (`S3_ENDPOINT=http://minio:9000`, `REDIS_HOST=redis`) e documentar os valores de teste: bucket dedicado, `QUEUE_PREFIX` isolado, `S3_PUBLIC_ENDPOINT=http://minio:9000` e `UPLOAD_PART_SIZE=5242880` (per `phase-03-videos/TD-15`, `phase-03-videos/TD-13`).
 
 **Tests:**
@@ -91,14 +91,14 @@ Deliver Upload e Processamento de Vídeos: an object storage service for videos 
 1. Criar `src/storage/storage.module.ts` com dois `S3Client` injetáveis a partir de `storage.config`: interno com `endpoint = S3_ENDPOINT` e público com `endpoint = S3_PUBLIC_ENDPOINT`, ambos com `forcePathStyle: true` e as mesmas credenciais (per `phase-03-videos/TD-13`, `phase-03-videos/TD-02`).
 2. Criar `src/storage/storage.service.ts` com as operações de multipart pelo cliente interno: `createMultipartUpload` (com `ContentType`), `listParts`, `completeMultipartUpload` (partes em ordem crescente), `abortMultipartUpload`, `headObject`, `putObject` e `deletePrefix` (`ListObjectsV2` + `DeleteObjects`) (per `phase-03-videos/TD-02`, `phase-03-videos/TD-03`, `phase-03-videos/TD-12`).
 3. Adicionar ao `StorageService` a assinatura de URLs: `presignUploadPart` e `presignGetObject` pelo cliente público, com `ResponseContentDisposition` opcional, e `presignInternalGetObject` pelo cliente interno para o worker (per `phase-03-videos/TD-08`, `phase-03-videos/TD-13`, `phase-03-videos/TD-06`).
-4. Garantir o bucket na inicialização do módulo (`HeadBucket` → `CreateBucket` quando ausente), para que dev e testes não dependam de provisionamento manual (per `phase-03-videos/TD-12`, `phase-03-videos/TD-15`).
+4. Garantir o bucket configurado na inicialização do módulo (`HeadBucket` → `CreateBucket` só quando ausente, idempotente), de modo que o bucket de mídia e o bucket de teste sejam provisionados pela aplicação, sem serviço `minio-init` nem script de setup (per `phase-03-videos/TD-12`, `phase-03-videos/TD-15`).
 5. Criar `src/storage/content-disposition.util.ts`, que monta `attachment; filename="{fallback ASCII}"; filename*=UTF-8''{nome percent-encoded}` conforme RFC 6266 / RFC 5987 (per `phase-03-videos/TD-08`).
 
 **Tests:**
 
 | Artifact | Layer | Test file |
 |----------|-------|-----------|
-| `StorageService` | Integration: MinIO real no bucket de teste — multipart completo, `listParts`, `headObject`, `deletePrefix`, host de cada URL assinada (interno vs público) | `src/storage/storage.service.integration-spec.ts` |
+| `StorageService` | Integration: MinIO real no bucket de teste — multipart completo, `listParts`, `headObject`, `deletePrefix`, host de cada URL assinada (interno vs público), criação do bucket ausente | `src/storage/storage.service.integration-spec.ts` |
 | `content-disposition.util` | Unit: nomes ASCII, com acento e com aspas | `src/storage/content-disposition.util.spec.ts` |
 | `StorageModule` | Unit: compilation test | `src/storage/storage.module.spec.ts` |
 
@@ -111,7 +111,7 @@ Deliver Upload e Processamento de Vídeos: an object storage service for videos 
 - `GET` com header `Range: bytes=0-99` numa URL de `presignGetObject` retorna `206` com 100 bytes.
 - Uma URL de `presignGetObject` com disposition de download retorna o header `Content-Disposition` com o `filename*` codificado.
 - `deletePrefix('videos/{id}/')` remove todos os objetos sob o prefixo e nenhum fora dele.
-- Com o bucket ausente, a inicialização do módulo o cria.
+- Com o bucket configurado ausente, a inicialização do módulo o cria; com o bucket já existente, a inicialização termina sem erro e sem alterar os objetos.
 
 ---
 
@@ -122,8 +122,8 @@ Deliver Upload e Processamento de Vídeos: an object storage service for videos 
 **Technical actions:**
 
 1. Criar `src/queue/queue.module.ts` com `BullModule.forRootAsync` lendo `queue.config` (`connection` no host `redis` e `prefix` configurável) e `BullModule.registerQueue({ name: 'video-processing' })` (per `phase-03-videos/TD-01`, `phase-03-videos/TD-15`).
-2. Criar `src/queue/video-processing.producer.ts` com `enqueue(videoId)`, que adiciona o job `video.process` com payload `{ videoId }`, `jobId = videoId`, `attempts: 3` e `backoff` exponencial, conforme `### Events/Messages` → `video.process` (per `phase-03-videos/TD-11`, `phase-03-videos/TD-03`).
-3. Exportar o produtor e os nomes de fila e de job como constantes em `src/queue/queue.constants.ts`, consumidas pelo worker em SI-03.10.
+2. Criar `src/queue/video-processing.producer.ts` com `enqueue(videoId)`, que adiciona o job `video.process` com payload `{ videoId }`, `jobId = videoId`, `attempts: 3` e `backoff` exponencial com delay base de `QUEUE_BACKOFF_DELAY_MS`, conforme `### Events/Messages` → `video.process` (per `phase-03-videos/TD-11`, `phase-03-videos/TD-03`).
+3. Exportar o produtor e os nomes de fila e de job como constantes em `src/queue/queue.constants.ts`, consumidas pelo worker em SI-03.11.
 
 **Tests:**
 
@@ -137,7 +137,7 @@ Deliver Upload e Processamento de Vídeos: an object storage service for videos 
 **Acceptance criteria:**
 
 - `enqueue(videoId)` cria na fila `video-processing` um job `video.process` com id igual ao `videoId` e payload `{ "videoId": "<uuid>" }`.
-- O job criado tem `attempts = 3` e backoff do tipo `exponential`.
+- O job criado tem `attempts = 3` e backoff do tipo `exponential` com o delay configurado em `QUEUE_BACKOFF_DELAY_MS`.
 - Chamar `enqueue` duas vezes com o mesmo `videoId` deixa um único job na fila.
 - Jobs criados com o prefixo de teste não aparecem sob o prefixo padrão.
 
@@ -146,7 +146,7 @@ Deliver Upload e Processamento de Vídeos: an object storage service for videos 
 ### SI-03.5 — Endpoint POST /videos (iniciar upload)
 
 **Route:** POST /videos
-**Test Specs:** see `nestjs-project/specs/videos-initiate.plan.md`
+**Test Specs:** _pending /plan-test-specs_
 **Authorization:** Authenticated (cria o vídeo no canal do próprio usuário)
 
 **Description:** Pré-cadastra o vídeo como rascunho e devolve o plano de partes com URLs assinadas, para que um arquivo de até 10GB suba direto ao storage sem passar pela API.
@@ -185,7 +185,7 @@ Deliver Upload e Processamento de Vídeos: an object storage service for videos 
 ### SI-03.6 — Endpoint POST /videos/:publicId/complete (concluir upload)
 
 **Route:** POST /videos/:publicId/complete
-**Test Specs:** see `nestjs-project/specs/videos-complete.plan.md`
+**Test Specs:** _pending /plan-test-specs_
 **Authorization:** Owner (não-dono recebe 404)
 
 **Description:** Fecha o upload multipart com verificação no servidor, move o vídeo para `processing` e dispara o processamento assíncrono, de forma idempotente.
@@ -220,7 +220,7 @@ Deliver Upload e Processamento de Vídeos: an object storage service for videos 
 ### SI-03.7 — Endpoint DELETE /videos/:publicId/upload (cancelar upload)
 
 **Route:** DELETE /videos/:publicId/upload
-**Test Specs:** see `nestjs-project/specs/videos-cancel.plan.md`
+**Test Specs:** _pending /plan-test-specs_
 **Authorization:** Owner (não-dono recebe 404)
 
 **Description:** Permite ao dono descartar um upload abandonado ou indesejado, sem deixar multipart aberto, objetos ou rascunho órfãos.
@@ -263,10 +263,10 @@ Deliver Upload e Processamento de Vídeos: an object storage service for videos 
 
 | Artifact | Layer | Test file |
 |----------|-------|-----------|
-| `MediaService` | Integration: ffprobe/ffmpeg reais sobre fixtures geradas com `ffmpeg -f lavfi` e servidas por URL — metadados, JPEG válido, arquivo sem vídeo classificado como permanente | `src/media/media.service.integration-spec.ts` |
+| `MediaService` | Integration: ffprobe/ffmpeg reais sobre fixtures geradas com `ffmpeg -f lavfi`, enviadas ao bucket de teste e lidas por `presignInternalGetObject` (o mesmo caminho do worker) — metadados, JPEG válido, arquivo sem vídeo classificado como permanente | `src/media/media.service.integration-spec.ts` |
 | `MediaModule` | Unit: compilation test | `src/media/media.module.spec.ts` |
 
-**Dependencies:** SI-03.1 — `ffmpeg`/`ffprobe` na imagem.
+**Dependencies:** SI-03.1 — `ffmpeg`/`ffprobe` na imagem; SI-03.3 — fixtures servidas pelo MinIO via `presignInternalGetObject`.
 
 **Acceptance criteria:**
 
@@ -280,7 +280,7 @@ Deliver Upload e Processamento de Vídeos: an object storage service for videos 
 ### SI-03.9 — Endpoints GET /videos/:publicId, stream-url e download-url
 
 **Route:** GET /videos/:publicId, GET /videos/:publicId/stream-url, GET /videos/:publicId/download-url
-**Test Specs:** see `nestjs-project/specs/videos-read-and-media-urls.plan.md`
+**Test Specs:** _pending /plan-test-specs_
 **Authorization:** Owner (não-dono recebe 404; URLs de mídia só com `status = 'ready'`)
 
 **Description:** Expõe ao dono o estado do vídeo, para acompanhar o processamento, e URLs assinadas de streaming e download, com bytes servidos direto pelo storage.
@@ -310,39 +310,70 @@ Deliver Upload e Processamento de Vídeos: an object storage service for videos 
 
 ---
 
-### SI-03.10 — Worker de processamento de vídeo (processor, entrypoint e serviço Compose)
+### SI-03.10 — Transições terminais de status no módulo de vídeos
 
-**Description:** Consome `video.process` num processo separado da API e leva cada vídeo de `processing` a `ready`, com duração, metadados e thumbnail, ou a `failed` com o motivo.
+**Description:** Concentra no módulo de vídeos as escritas `processing → ready` e `processing → failed` que o worker vai chamar, para que toda regra de status viva num só lugar e um estado terminal nunca seja sobrescrito.
 
 **Technical actions:**
 
-1. Criar `src/worker/video.processor.ts` (`@Processor('video-processing')`, `WorkerHost`) com `process(job)`: carrega o vídeo; se `status ≠ 'processing'`, termina sem mudanças; senão gera `presignInternalGetObject`, chama `MediaService.probe` e `captureThumbnail`, grava o JPEG em `videos/{id}/thumbnail.jpg` via `putObject` e faz `UPDATE ... SET status = 'ready', duration, metadata, thumbnail_key WHERE status = 'processing'`; `NoVideoStreamError` vira `UnrecoverableError` (per `phase-03-videos/TD-01`, `phase-03-videos/TD-06`, `phase-03-videos/TD-11`, `phase-03-videos/TD-03`).
-2. Adicionar `@OnWorkerEvent('failed')` ao `VideoProcessor`, que trata a falha como final só quando o erro é `UnrecoverableError` ou `job.attemptsMade >= job.opts.attempts`, e então faz `UPDATE ... SET status = 'failed', failure_reason WHERE status = 'processing'` (per `phase-03-videos/TD-11`, `phase-03-videos/TD-10`).
-3. Criar `src/worker/worker.module.ts`, que importa só config, TypeORM, `StorageModule`, `MediaModule`, a fila `video-processing` e o `VideoProcessor`, sem módulos HTTP, e `src/worker.ts`, que sobe `NestFactory.createApplicationContext(WorkerModule)` com shutdown hooks para fechar o worker em `SIGTERM`/`SIGINT` (per `phase-03-videos/TD-05`).
-4. Criar `nestjs-project/tsconfig.worker.json` com saída própria (`dist-worker`), para que o build do worker não dispute o `dist` do `nestjs-api` no volume compartilhado, e rodar o worker a partir do código compilado (per `phase-03-videos/TD-05`).
-5. Adicionar a `compose.yaml` o serviço `video-worker` com a mesma imagem de `Dockerfile.dev`, executando o entrypoint compilado do worker e dependente de `db`, `redis` e `minio` por nome de serviço (per `phase-03-videos/TD-05`).
+1. Adicionar `findById(id)` ao `VideosService`, que carrega o vídeo pelo `id` interno (o `videoId` do job) e devolve `null` quando ele não existe (per `phase-03-videos/TD-11`, `phase-03-videos/TD-12`).
+2. Adicionar `markReady(id, { duration, metadata, thumbnailKey })` ao `VideosService`: `UPDATE ... SET status = 'ready', duration, metadata, thumbnail_key WHERE id = :id AND status = 'processing'`, retornando se a linha foi alterada, conforme `### Data Model` → Status transitions (per `phase-03-videos/TD-11`, `phase-03-videos/TD-03`, `phase-03-videos/TD-06`).
+3. Adicionar `markFailed(id, reason)` ao `VideosService`: `UPDATE ... SET status = 'failed', failure_reason WHERE id = :id AND status = 'processing'`, retornando se a linha foi alterada (per `phase-03-videos/TD-11`, `phase-03-videos/TD-10`).
+4. Exportar `VideosService` em `VideosModule`, para que o `WorkerModule` (SI-03.11) consuma as transições sem acessar o repositório de `Video` diretamente.
 
 **Tests:**
 
 | Artifact | Layer | Test file |
 |----------|-------|-----------|
-| `VideoProcessor.process` | Integration: worker em processo com DB, MinIO, Redis (prefixo de teste) e ffmpeg reais — caminho `ready`, vídeo sem stream → `failed` sem retry, job reentregue após estado terminal não altera nada | `src/worker/video.processor.integration-spec.ts` |
-| `VideoProcessor` (handler `failed`) | Unit: falha intermediária ignorada, falha final por `UnrecoverableError` e por tentativas esgotadas (mock repo) | `src/worker/video.processor.spec.ts` |
-| `WorkerModule` | Unit: compilation test | `src/worker/worker.module.spec.ts` |
+| `VideosService.findById` / `markReady` / `markFailed` | Integration: DB contract — escrita só a partir de `processing`, campos persistidos, estado terminal preservado | `src/videos/videos.service.integration-spec.ts` |
 
-**Dependencies:** SI-03.8 — `MediaService`; SI-03.4 — fila e constantes; SI-03.3 — leitura e gravação no storage; SI-03.2 — entidade `Video`.
+**Dependencies:** SI-03.5 — `VideosService` criado; SI-03.2 — entidade `Video` com `duration`, `metadata`, `thumbnail_key` e `failure_reason`.
+
+**Acceptance criteria:**
+
+- `markReady` sobre um vídeo em `processing` deixa a linha com `status = 'ready'` e `duration`, `metadata` e `thumbnail_key` persistidos.
+- `markFailed` sobre um vídeo em `processing` deixa a linha com `status = 'failed'` e `failure_reason` preenchido.
+- `markReady` ou `markFailed` sobre um vídeo em `ready` ou `failed` não altera a linha e reporta que nada foi alterado.
+- `markReady` ou `markFailed` sobre um vídeo em `draft` não altera a linha.
+- `findById` com um `id` inexistente retorna `null`.
+
+---
+
+### SI-03.11 — Worker de processamento de vídeo (processor, entrypoint e serviço Compose)
+
+**Description:** Consome `video.process` num processo separado da API e leva cada vídeo de `processing` a `ready`, com duração, metadados e thumbnail, ou a `failed` com o motivo, delegando toda escrita de status ao módulo de vídeos.
+
+**Technical actions:**
+
+1. Criar `src/worker/video.processor.ts` (`@Processor('video-processing')`, `WorkerHost`) com `process(job)`: carrega o vídeo por `VideosService.findById`; se ele não existe ou `status ≠ 'processing'`, termina sem mudanças; senão gera `presignInternalGetObject`, chama `MediaService.probe` e `captureThumbnail`, grava o JPEG em `videos/{id}/thumbnail.jpg` via `putObject` e chama `VideosService.markReady` com `duration`, `metadata` e `thumbnail_key`; `NoVideoStreamError` vira `UnrecoverableError`. O processor não grava `status` diretamente (per `phase-03-videos/TD-01`, `phase-03-videos/TD-06`, `phase-03-videos/TD-11`, `phase-03-videos/TD-12`).
+2. Adicionar `@OnWorkerEvent('failed')` ao `VideoProcessor`, que trata a falha como final só quando o erro é `UnrecoverableError` ou `job.attemptsMade >= job.opts.attempts`, e então chama `VideosService.markFailed` com o `videoId` do job e um motivo curado (ex.: arquivo sem stream de vídeo decodificável; processamento falhou após esgotar as tentativas), nunca a mensagem crua do ffprobe/ffmpeg, que contém a URL assinada (per `phase-03-videos/TD-11`, `phase-03-videos/TD-10`).
+3. Criar `src/worker/worker.module.ts`, que importa config, a conexão TypeORM a partir de `databaseConfig` com o grafo de entidades alcançado pelo `VideosModule` (`Video`, `Channel` e `User`, que a relação `@OneToOne` de `Channel` exige) (per `phase-01-configuracao-base/TD-01`, `phase-01-configuracao-base/TD-04`), `VideosModule`, `StorageModule`, `MediaModule`, `QueueModule` e o `VideoProcessor`, sem servidor HTTP, e `src/worker.ts`, que sobe `NestFactory.createApplicationContext(WorkerModule)` com shutdown hooks para fechar o worker em `SIGTERM`/`SIGINT` (per `phase-03-videos/TD-05`).
+4. Criar `nestjs-project/tsconfig.worker.json` com saída própria (`dist-worker`) e um script de build do worker em `package.json`, para que o build do worker não dispute o `dist` do `nestjs-api` no volume compartilhado e o worker rode a partir do código compilado; adicionar `dist-worker` ao `.gitignore` e ao `exclude` de `tsconfig.json` e `tsconfig.build.json`, para que a saída compilada não seja versionada nem entre em `tsc --noEmit` e `nest build` (per `phase-03-videos/TD-05`).
+5. Adicionar a `compose.yaml` o serviço `video-worker` com a mesma imagem de `Dockerfile.dev`, que compila e executa o entrypoint do worker a partir de `dist-worker` e depende de `db`, `redis` e `minio` por nome de serviço (per `phase-03-videos/TD-05`).
+
+**Tests:**
+
+| Artifact | Layer | Test file |
+|----------|-------|-----------|
+| `VideoProcessor.process` | Integration: worker em processo com DB, MinIO, Redis (prefixo de teste) e ffmpeg reais — caminho `ready`, vídeo sem stream → `failed` sem retry, job reentregue após estado terminal não altera nada, falha transitória única (`MediaService` sobrescrito via `overrideProvider` para falhar uma vez) termina em `ready` | `src/worker/video.processor.integration-spec.ts` |
+| `VideoProcessor` (handler `failed`) | Unit: falha intermediária ignorada, falha final por `UnrecoverableError` e por tentativas esgotadas chamam `markFailed` com motivo curado (mock `VideosService`) | `src/worker/video.processor.spec.ts` |
+| `WorkerModule` | Unit: compilation test com conexão real ao banco (inicializa a metadata do TypeORM) | `src/worker/worker.module.spec.ts` |
+
+**Dependencies:** SI-03.10 — transições `findById`, `markReady` e `markFailed`; SI-03.8 — `MediaService`; SI-03.4 — fila e constantes; SI-03.3 — leitura e gravação no storage.
 
 **Acceptance criteria:**
 
 - Um vídeo válido em `processing` com job enfileirado chega a `status = 'ready'` com `duration`, `metadata` e `thumbnail_key = videos/{id}/thumbnail.jpg`, e o objeto JPEG existe no storage.
 - Um arquivo sem stream de vídeo leva o vídeo a `status = 'failed'` com `failure_reason` preenchido após uma única tentativa.
+- `failure_reason` é uma mensagem curada e não contém URL, host de storage nem saída bruta do ffprobe/ffmpeg.
 - Uma falha transitória que se resolve dentro das 3 tentativas termina em `ready`, e a linha não passa por `failed`.
 - Um job reentregue para um vídeo já em `ready` ou `failed` termina sem alterar a linha.
-- `docker compose up -d video-worker` sobe o worker sem servidor HTTP, e ele consome jobs enfileirados pela API.
+- `docker compose up -d video-worker` sobe o worker a partir de `dist-worker`, sem servidor HTTP, conectado ao banco sem erro de metadata do TypeORM, e ele consome jobs enfileirados pela API.
+- `git status` após o build do worker não lista arquivos de `dist-worker`.
 
 ---
 
-### SI-03.11 — Teste e2e do fluxo completo: upload, processamento e streaming
+### SI-03.12 — Teste e2e do fluxo completo: upload, processamento e streaming
 
 **Description:** Prova de ponta a ponta, com serviços reais, que um vídeo enviado em partes é processado e fica disponível para streaming com Range e para download.
 
@@ -358,7 +389,7 @@ Deliver Upload e Processamento de Vídeos: an object storage service for videos 
 |----------|-------|-----------|
 | Fluxo upload → processamento → streaming/download | E2E: serviços reais (DB, MinIO, Redis, ffmpeg) e worker em processo | `test/videos-flow.e2e-spec.ts` |
 
-**Dependencies:** SI-03.5, SI-03.6 e SI-03.9 — endpoints do fluxo; SI-03.10 — `WorkerModule` e `VideoProcessor`.
+**Dependencies:** SI-03.5, SI-03.6 e SI-03.9 — endpoints do fluxo; SI-03.11 — `WorkerModule` e `VideoProcessor`.
 
 **Acceptance criteria:**
 
@@ -398,8 +429,8 @@ Deliver Upload e Processamento de Vídeos: an object storage service for videos 
 
 **Relations:** `Channel` has many `Video` (one-to-many); `Video` belongs to one `Channel` (many-to-one via `channel_id`).
 **Indexes:** unique on `public_id`; index on `channel_id`.
-**Status transitions (conditional writes):** API `draft → processing` only `WHERE status = 'draft'` *(per phase-03-videos/TD-03 revision)*; worker `processing → ready | failed` only `WHERE status = 'processing'` *(per phase-03-videos/TD-03 revision, TD-11)*. The cancel flow deletes the row while `status = 'draft'` *(per phase-03-videos/TD-03 revision)*.
-**Storage layout:** single bucket (name from config, e.g. `streamtube-media`; tests use a dedicated test bucket *(per phase-03-videos/TD-15)*); every object of a video lives under the prefix `videos/{id}/`; the original filename is stored only in the DB *(per phase-03-videos/TD-12)*.
+**Status transitions (conditional writes):** every status write lives in the videos module. The complete flow moves `draft → processing` only `WHERE status = 'draft'` *(per phase-03-videos/TD-03 revision)*. The terminal transitions are videos-module operations — `processing → ready` (persisting `duration`, `metadata` and `thumbnail_key`) and `processing → failed` (persisting `failure_reason`) — each applied only `WHERE status = 'processing'`, so a terminal state is never overwritten; the worker calls them and never writes `status` itself *(per phase-03-videos/TD-03 revision, TD-11 revision)*. The cancel flow deletes the row while `status = 'draft'` *(per phase-03-videos/TD-03 revision)*.
+**Storage layout:** single bucket (name from config, e.g. `streamtube-media`; tests use a dedicated test bucket *(per phase-03-videos/TD-15)*); every object of a video lives under the prefix `videos/{id}/`; the original filename is stored only in the DB *(per phase-03-videos/TD-12)*. The storage module ensures its configured bucket exists when it initializes (checks for it and creates it only if missing), so both the media bucket and the test bucket are provisioned by the application, with no separate `minio-init` service in Compose *(per phase-03-videos/TD-12 revision)*.
 
 ### API Contracts
 
@@ -590,16 +621,16 @@ Domain errors extend the existing `DomainException` (`errorCode`, `httpStatus`, 
 **Job options:** `jobId` = `videoId` (deduplicates enqueues, so repeated completes are safe); `attempts: 3` with exponential `backoff` *(per phase-03-videos/TD-11)*.
 
 **Producer:** the videos module, in the complete flow (`POST /videos/:publicId/complete`), after the `draft → processing` flip *(per phase-03-videos/TD-03 revision)*
-**Consumer:** `VideoProcessor` (`@Processor` / `WorkerHost`) running in the video worker, the same NestJS codebase started from a separate entrypoint as its own Compose service *(per phase-03-videos/TD-01, TD-05)*
+**Consumer:** `VideoProcessor` (`@Processor` / `WorkerHost`) running in the video worker, the same NestJS codebase started from a separate entrypoint as its own Compose service, compiled into its own output directory (`dist-worker`) and run from that build *(per phase-03-videos/TD-01, TD-05, TD-05 revision)*. The processor orchestrates media work and delegates every status write to the videos module *(per phase-03-videos/TD-11 revision)*.
 **Trigger:** the upload of a video was completed and its status moved to `processing`.
 **Processing:**
-1. Load the video by `videoId`; if `status` is not `processing`, finish without changes (redelivery after a terminal state).
+1. Load the video by `videoId` through the videos module; if `status` is not `processing`, finish without changes (redelivery after a terminal state).
 2. Run `ffprobe` against a presigned GET URL signed for the **internal** storage endpoint (no local copy of the file) *(per phase-03-videos/TD-06, TD-13)*; extract `duration` and the curated `metadata` subset *(per phase-03-videos/TD-06 revision)*.
 3. Run `ffmpeg` to capture the frame at 10% of the duration (clamped to the first second for very short clips), encoded as JPEG, and upload it to `thumbnail_key` = `videos/{id}/thumbnail.jpg` (deterministic key, overwritten on re-run) *(per phase-03-videos/TD-06, TD-12)*.
-4. Conditional `UPDATE ... SET status = 'ready', duration, metadata, thumbnail_key WHERE status = 'processing'` *(per phase-03-videos/TD-03 revision)*.
+4. Call the videos module's `processing → ready` transition with `duration`, `metadata` and `thumbnail_key`; it is a conditional write applied only `WHERE status = 'processing'` *(per phase-03-videos/TD-03 revision, TD-11 revision)*.
 
 **On success:** `status = 'ready'` with `duration`, `metadata` and `thumbnail_key` persisted.
-**On failure:** permanent errors (ffprobe finds no decodable video stream) throw `UnrecoverableError` and skip retries; transient errors retry up to `attempts`. BullMQ emits the worker `failed` event on **every** failed attempt, so the handler treats the failure as final only when the error is an `UnrecoverableError` or `job.attemptsMade >= job.opts.attempts` (a job that exceeds the stalled limit after a worker crash also arrives here). On the final failure only, conditional `UPDATE ... SET status = 'failed', failure_reason WHERE status = 'processing'` *(per phase-03-videos/TD-10, TD-11)*. No automatic reprocessing after `failed`.
+**On failure:** permanent errors (ffprobe finds no decodable video stream) throw `UnrecoverableError` and skip retries; transient errors retry up to `attempts`. BullMQ emits the worker `failed` event on **every** failed attempt, so the handler treats the failure as final only when the error is an `UnrecoverableError` or `job.attemptsMade >= job.opts.attempts` (a job that exceeds the stalled limit after a worker crash also arrives here). On the final failure only, call the videos module's `processing → failed` transition with the `failure_reason`; it is a conditional write applied only `WHERE status = 'processing'` *(per phase-03-videos/TD-10, TD-11, TD-11 revision)*. No automatic reprocessing after `failed`.
 **Delivery semantics:** at-least-once; processing is idempotent (deterministic keys, same row fields overwritten, terminal state never overwritten) *(per phase-03-videos/TD-11)*
 
 ---
@@ -609,14 +640,15 @@ Domain errors extend the existing `DomainException` (`errorCode`, `httpStatus`, 
 SI-03.1 (root)
 ├── SI-03.3 — depends on SI-03.1 (SDK, serviço `minio` e `storage.config`)
 ├── SI-03.4 — depends on SI-03.1 (`bullmq`, serviço `redis` e `queue.config`)
-└── SI-03.8 — depends on SI-03.1 (`ffmpeg`/`ffprobe` na imagem)
+└── SI-03.8 — depends on SI-03.1 (`ffmpeg`/`ffprobe` na imagem) + SI-03.3 (fixtures servidas pelo MinIO)
 SI-03.2 (root, independent)
 SI-03.5 — depends on SI-03.2 (entidade `Video`) + SI-03.3 (multipart e URLs assinadas)
-└── SI-03.6 — depends on SI-03.5 (rascunho e controller) + SI-03.4 (produtor `video.process`)
-    ├── SI-03.7 — depends on SI-03.6 (`findOwnedByPublicId` e exceções)
-    └── SI-03.9 — depends on SI-03.6 (`findOwnedByPublicId` e exceções) + SI-03.3 (assinatura de `GetObject`)
-SI-03.10 — depends on SI-03.8 (`MediaService`) + SI-03.4 (fila) + SI-03.3 (storage) + SI-03.2 (entidade)
-SI-03.11 — depends on SI-03.5 + SI-03.6 + SI-03.9 (endpoints do fluxo) + SI-03.10 (worker)
+├── SI-03.6 — depends on SI-03.5 (rascunho e controller) + SI-03.4 (produtor `video.process`)
+│   ├── SI-03.7 — depends on SI-03.6 (`findOwnedByPublicId` e exceções)
+│   └── SI-03.9 — depends on SI-03.6 (`findOwnedByPublicId` e exceções) + SI-03.3 (assinatura de `GetObject`)
+└── SI-03.10 — depends on SI-03.5 (`VideosService`) + SI-03.2 (colunas de resultado e falha)
+    └── SI-03.11 — depends on SI-03.10 (`findById`, `markReady`, `markFailed`) + SI-03.8 (`MediaService`) + SI-03.4 (fila) + SI-03.3 (storage)
+SI-03.12 — depends on SI-03.5 + SI-03.6 + SI-03.9 (endpoints do fluxo) + SI-03.11 (worker)
 
 ---
 
@@ -631,8 +663,9 @@ SI-03.11 — depends on SI-03.5 + SI-03.6 + SI-03.9 (endpoints do fluxo) + SI-03
 - [ ] SI-03.7 — Endpoint DELETE /videos/:publicId/upload (cancelar upload)
 - [ ] SI-03.8 — Criar serviço de mídia (ffprobe e ffmpeg)
 - [ ] SI-03.9 — Endpoints GET /videos/:publicId, stream-url e download-url
-- [ ] SI-03.10 — Worker de processamento de vídeo (processor, entrypoint e serviço Compose)
-- [ ] SI-03.11 — Teste e2e do fluxo completo: upload, processamento e streaming
+- [ ] SI-03.10 — Transições terminais de status no módulo de vídeos
+- [ ] SI-03.11 — Worker de processamento de vídeo (processor, entrypoint e serviço Compose)
+- [ ] SI-03.12 — Teste e2e do fluxo completo: upload, processamento e streaming
 
 **Full test suites:**
 
