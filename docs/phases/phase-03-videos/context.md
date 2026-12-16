@@ -3,7 +3,7 @@ kind: phase
 name: phase-03-videos
 sources_mtime:
   docs/project-plan.md: "2026-12-14T16:14:13.725549314-03:00"
-  docs/decisions/technical-decisions-phase-03-videos.md: "2026-12-16T14:40:54.653885813-03:00"
+  docs/decisions/technical-decisions-phase-03-videos.md: "2026-12-16T15:20:29.869014096-03:00"
   docs/decisions/technical-decisions-openapi-docs-nestjs.md: "2026-12-14T16:14:13.723360932-03:00"
   docs/phases/phase-01-configuracao-base/context.md: "2026-12-14T16:14:13.724718436-03:00"
   docs/phases/phase-02-auth/context.md: "2026-12-14T16:14:13.725014014-03:00"
@@ -54,6 +54,7 @@ sources_mtime:
 | phase-03-videos/TD-04 | phase | Backend | Upload Limits, Part Plan and Validation | decided | A (Declared size + server-computed part plan + post-completion verification) | — |
 |     └─ Last revision: 2026-12-16 — Defines the outcome of the post-completion verification: when `HeadObject` reports a si… | | | | | | |
 | phase-03-videos/TD-05 | phase | Backend | Worker Runtime Topology | decided | A (Same NestJS codebase, separate entrypoint and Compose service) | — |
+|     └─ Last revision: 2026-12-16 — Worker build: the worker entrypoint is compiled with its own TypeScript config… | | | | | | |
 | phase-03-videos/TD-06 | phase | Backend | Metadata Extraction and Thumbnail Generation Method | decided | A (System ffprobe/ffmpeg over a presigned GET URL) | — |
 |     └─ Last revision: 2026-12-15 — Fixes the extracted data contract: `duration` as its own column, plus a `metadata` jsonb holding… | | | | | | |
 | phase-03-videos/TD-07 | phase | Backend | Unique Video URL Identifier | decided | B (Random 11-char base64url public ID in a separate unique column) | — |
@@ -64,7 +65,9 @@ sources_mtime:
 | phase-03-videos/TD-10 | phase | Backend | Video Status Model | decided | A (Single status enum) | — |
 |     └─ Last revision: 2026-12-16 — The initiate request field is `content_type`, replacing `contentType` in the revision a… | | | | | | |
 | phase-03-videos/TD-11 | phase | Backend | Processing Failure Handling, Retries and Idempotency | decided | A (Bounded retries + `UnrecoverableError` + terminal `failed` state) | — |
+|     └─ Last revision: 2026-12-16 — The worker does not write the video status itself: the videos module owns the… | | | | | | |
 | phase-03-videos/TD-12 | phase | Backend | Storage Layout (Buckets and Object Keys) | decided | A (Single bucket, per-video prefix keyed by internal video ID) | — |
+|     └─ Last revision: 2026-12-16 — Bucket provisioning: the API's storage module ensures its configured bucket… | | | | | | |
 | phase-03-videos/TD-13 | phase | Backend | Presigned URL Endpoint Addressing (Internal vs Public Host) | decided | A (Two endpoints: internal + public) | — |
 | phase-03-videos/TD-14 | phase | Repo-wide | MinIO Container Image Source | decided | A (Chainguard images, pinned by digest) | — |
 | phase-03-videos/TD-15 | phase | Backend | Test Strategy for Storage, Queue and Worker | decided | A (Real Compose services, namespace isolation, serialized runs, in-process worker) | — |
@@ -128,6 +131,9 @@ _Source files:_
 **Recommendation:** It matches the architecture (separate container) while keeping a single codebase, test suite and Definition of Done pass. The src-vs-dist concern is a known project gotcha (`nest-cli.json` assets), handled by building and running the worker from the compiled output.
 **Libraries:** —
 
+**Revisions:**
+- 2026-12-16 — Worker build: the worker entrypoint is compiled with its own TypeScript config into a separate output directory (`dist-worker`), and the `video-worker` Compose service runs from that compiled output. Rationale: the API build uses `deleteOutDir` and the project directory is a volume shared with the `nestjs-api` container, so sharing `dist` would let an API build or `start:dev` delete files from under a running worker; a separate output also keeps "run from the build" (the src-vs-dist concern in the Recommendation) verifiable on its own.
+
 ### phase-03-videos/TD-06
 
 **Recommendation:** Reading through a presigned URL avoids copying 10GB per job, which is the dominant cost at this file size. OS-packaged FFmpeg keeps the binary out of the API's dependency tree. Thumbnail frame policy: take the frame at 10% of the duration (clamped to the first second for very short clips), avoiding black intro frames, encoded as JPEG.
@@ -173,10 +179,16 @@ _Source files:_
 **Recommendation:** It handles both failure classes correctly with BullMQ primitives (`attempts`, `backoff`, `UnrecoverableError`, `jobId`), guarantees a terminal state in the database, and makes redelivery safe without extra infrastructure.
 **Libraries:** —
 
+**Revisions:**
+- 2026-12-16 — The worker does not write the video status itself: the videos module owns the terminal transitions and exposes them as operations — `processing → ready` (with duration, metadata and thumbnail key) and `processing → failed` (with the failure reason) — each a conditional write applied only while the status is `processing`; the worker processor calls them. Rationale: status rules live in a single module (single responsibility, as the project's CLAUDE.md requires), and the `WHERE status = 'processing'` guard from the TD-03 revision is enforced in one place instead of being duplicated in the worker.
+
 ### phase-03-videos/TD-12
 
 **Recommendation:** It is the simplest layout that supports idempotent processing and prefix cleanup. Keying by the internal video ID, not the public ID from TD-07, keeps storage independent from the URL scheme. Prefix-level policy covers the Phase 07 public-thumbnail case if it arises.
 **Libraries:** —
+
+**Revisions:**
+- 2026-12-16 — Bucket provisioning: the API's storage module ensures its configured bucket exists when it initializes (checks for it and creates it only if missing), so the media bucket and the dedicated test bucket (TD-15) are both provisioned by the application; there is no separate `minio-init` service in Compose. Rationale: `docker compose up -d` brings up a working stack with no extra container or startup ordering, the test bucket needs no separate setup script, and the check is idempotent, so it is harmless where the bucket is provisioned externally (e.g. S3 in production).
 
 ### phase-03-videos/TD-13
 
