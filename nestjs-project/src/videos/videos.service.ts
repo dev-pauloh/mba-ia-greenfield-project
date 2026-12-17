@@ -5,13 +5,20 @@ import { randomUUID } from 'node:crypto';
 import type { Repository } from 'typeorm';
 import { ChannelsService } from '../channels/channels.service';
 import { isPgUniqueViolationOnColumn } from '../common/database/pg-errors.util';
+import {
+  InvalidVideoStatusException,
+  UploadIncompleteException,
+  VideoNotFoundException,
+} from '../common/exceptions/domain.exception';
 import videosConfig from '../config/videos.config';
-import { StorageService } from '../storage/storage.service';
+import { VideoProcessingProducer } from '../queue/video-processing.producer';
+import { StorageService, type UploadedPart } from '../storage/storage.service';
+import type { CompleteUploadResponseDto } from './dto/complete-upload-response.dto';
 import type { InitiateUploadDto } from './dto/initiate-upload.dto';
 import type { InitiateUploadResponseDto } from './dto/initiate-upload-response.dto';
 import { Video, VideoStatus } from './entities/video.entity';
 import { computePartPlan } from './part-plan.util';
-import { generatePublicId } from './public-id.util';
+import { generatePublicId, isValidPublicId } from './public-id.util';
 
 const PUBLIC_ID_COLUMN = 'public_id';
 const MAX_PUBLIC_ID_ATTEMPTS = 5;
@@ -31,6 +38,7 @@ export class VideosService {
     private readonly videoRepository: Repository<Video>,
     private readonly channelsService: ChannelsService,
     private readonly storageService: StorageService,
+    private readonly videoProcessingProducer: VideoProcessingProducer,
     @Inject(videosConfig.KEY)
     private readonly config: ConfigType<typeof videosConfig>,
   ) {}
@@ -85,6 +93,95 @@ export class VideosService {
       await this.discardDraft(video, uploadId);
       throw error;
     }
+  }
+
+  /**
+   * The video with this `publicId` when it belongs to the user's channel.
+   * Malformed ids, unknown videos and other users' videos are indistinguishable:
+   * all of them are `VideoNotFoundException`.
+   */
+  async findOwnedByPublicId(publicId: string, userId: string): Promise<Video> {
+    if (!isValidPublicId(publicId)) throw new VideoNotFoundException();
+
+    const video = await this.videoRepository.findOne({
+      where: { public_id: publicId, channel: { user_id: userId } },
+    });
+    if (!video) throw new VideoNotFoundException();
+    return video;
+  }
+
+  /**
+   * Closes the multipart upload after checking it on the server, moves the
+   * video to `processing` and enqueues its processing job. Repeating the call
+   * while the video is `processing` only re-enqueues (the job id deduplicates),
+   * which also recovers a flip whose enqueue had failed.
+   */
+  async complete(
+    userId: string,
+    publicId: string,
+  ): Promise<CompleteUploadResponseDto> {
+    const video = await this.findOwnedByPublicId(publicId, userId);
+
+    if (video.status === VideoStatus.Draft) {
+      await this.finalizeUpload(video);
+      const flipped = await this.videoRepository.update(
+        { id: video.id, status: VideoStatus.Draft },
+        { status: VideoStatus.Processing },
+      );
+      // Someone else moved the video out of `draft` while we were in storage.
+      if (!flipped.affected) throw new InvalidVideoStatusException();
+    } else if (video.status !== VideoStatus.Processing) {
+      throw new InvalidVideoStatusException();
+    }
+
+    await this.videoProcessingProducer.enqueue(video.id);
+    return { public_id: video.public_id, status: 'processing' };
+  }
+
+  /**
+   * Validates the uploaded parts against the part plan, completes the multipart
+   * upload and checks the final object size. A wrong final size discards the
+   * object and the draft; missing or misshapen parts leave the upload open so
+   * the client can send the rest and call again.
+   */
+  private async finalizeUpload(video: Video): Promise<void> {
+    // A draft without an upload id never got its multipart upload opened.
+    if (!video.upload_id) throw new UploadIncompleteException();
+
+    const uploaded = await this.storageService.listParts(
+      video.storage_key,
+      video.upload_id,
+    );
+    if (!this.matchesPartPlan(video.size_bytes, uploaded)) {
+      throw new UploadIncompleteException();
+    }
+
+    await this.storageService.completeMultipartUpload(
+      video.storage_key,
+      video.upload_id,
+      uploaded.map(({ partNumber, etag }) => ({ partNumber, etag })),
+    );
+
+    const { contentLength } = await this.storageService.headObject(
+      video.storage_key,
+    );
+    if (contentLength !== video.size_bytes) {
+      await this.storageService.deletePrefix(`videos/${video.id}/`);
+      await this.videoRepository.delete({ id: video.id });
+      throw new UploadIncompleteException();
+    }
+  }
+
+  private matchesPartPlan(size: number, uploaded: UploadedPart[]): boolean {
+    const { parts } = computePartPlan(size, this.config.uploadPartSize);
+    return (
+      uploaded.length === parts.length &&
+      parts.every(
+        (planned, index) =>
+          uploaded[index].partNumber === planned.partNumber &&
+          uploaded[index].size === planned.size,
+      )
+    );
   }
 
   private async insertDraft(

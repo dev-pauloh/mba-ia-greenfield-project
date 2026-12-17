@@ -506,6 +506,75 @@
           "videos"
         ]
       }
+    },
+    "/videos/{publicId}/complete": {
+      "post": {
+        "description": "Checks the uploaded parts against the part plan, closes the multipart upload, verifies the final size and queues the video for processing. Calling it again while the video is `processing` only re-queues it.",
+        "operationId": "VideosController_complete",
+        "parameters": [
+          {
+            "name": "publicId",
+            "required": true,
+            "in": "path",
+            "description": "11-character public identifier of the video",
+            "schema": {
+              "example": "dBjftJeZ4CV",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "The video is processing",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CompleteUploadResponseDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid access token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "VIDEO_NOT_FOUND: unknown video or not owned by the caller",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "UPLOAD_INCOMPLETE: the parts do not match the plan or the final size differs from the declared one (in that case the object and the draft are removed); INVALID_VIDEO_STATUS: the video is ready or failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "access-token": []
+          }
+        ],
+        "summary": "Complete a video upload",
+        "tags": [
+          "videos"
+        ]
+      }
     }
   },
   "info": {
@@ -610,6 +679,27 @@
           "part_size",
           "part_count",
           "parts"
+        ]
+      },
+      "CompleteUploadResponseDto": {
+        "type": "object",
+        "properties": {
+          "public_id": {
+            "type": "string",
+            "description": "11-character base64url public identifier of the video",
+            "example": "dBjftJeZ4CV"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "processing"
+            ],
+            "example": "processing"
+          }
+        },
+        "required": [
+          "public_id",
+          "status"
         ]
       },
       "ApiErrorEnvelope": {

@@ -1,7 +1,7 @@
 # phase-03-videos — Progress
 
 **Status:** in_progress
-**SIs:** 5/12 completed
+**SIs:** 6/12 completed
 
 ### SI-03.1 — Infra: dependências, serviços de storage e fila, ffmpeg e configuração
 - **Status:** completed
@@ -57,9 +57,16 @@
   - `openapi.json` regenerated (+131 lines: `POST /videos`, 3 new schemas).
 
 ### SI-03.6 — Endpoint POST /videos/:publicId/complete (concluir upload)
-- **Status:** pending
-- **Tests:** pending
-- **Observations:** none
+- **Status:** completed
+- **Tests:** full suite 269 passing + e2e 64 passing (new: videos.service unit +24 for `findOwnedByPublicId`/`complete`, videos.service integration +9, `test/videos-complete.e2e-spec.ts` 8); tsc and eslint clean
+- **Observations:**
+  - E2E file authored from `specs/videos-complete.plan.md` (`target_file: test/videos-complete.e2e-spec.ts`; scenarios 1.1, 1.2, 2.1, 2.2, 3.1, 3.2 → 8 tests incl. both terminal statuses, plus a 401 case). Scenario 2.2 overrides `StorageService` with a subclass that adds one byte to `headObject` (real storage otherwise), instead of a hand-written delegate.
+  - `QueueModule` is now imported by `VideosModule` (first consumer of the producer), so `AppModule` gets the BullMQ connection through it; every app/integration test that loads `VideosModule` now needs Redis (already in Compose).
+  - A draft with `upload_id = null` (an `initiate` that crashed between INSERT and the multipart creation) is answered as `UPLOAD_INCOMPLETE`; the plan does not cover it.
+  - The part plan is recomputed from the current `UPLOAD_PART_SIZE`; the part size is not stored on the row, so changing that setting while drafts are open would make their parts fail validation.
+  - The conditional flip (`WHERE status = 'draft'`) that affects no row raises `INVALID_VIDEO_STATUS`. Known race, not handled (plan silent): two concurrent `complete` calls on the same draft — the second one fails earlier, at `ListParts`/`CompleteMultipartUpload`, with a storage error (500) because the multipart upload is already closed. Follow-up if idempotence under concurrency matters.
+  - If `enqueue` fails after the flip the video stays `processing` with no job and the call returns 500; calling `complete` again re-enqueues (by design, TD-03 revision) — covered by a unit test.
+  - `openapi.json` regenerated (+90 lines: the path and `CompleteUploadResponseDto`); same request-DTO limitation as SI-03.5 (this endpoint has no body).
 
 ### SI-03.7 — Endpoint DELETE /videos/:publicId/upload (cancelar upload)
 - **Status:** pending

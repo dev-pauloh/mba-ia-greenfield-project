@@ -1,9 +1,20 @@
+import { getQueueToken } from '@nestjs/bullmq';
 import { Test, type TestingModule } from '@nestjs/testing';
 import { TypeOrmModule } from '@nestjs/typeorm';
+import type { Queue } from 'bullmq';
 import { DataSource, Repository } from 'typeorm';
 import { RefreshToken } from '../auth/entities/refresh-token.entity';
 import { VerificationToken } from '../auth/entities/verification-token.entity';
 import { Channel } from '../channels/entities/channel.entity';
+import {
+  InvalidVideoStatusException,
+  UploadIncompleteException,
+  VideoNotFoundException,
+} from '../common/exceptions/domain.exception';
+import {
+  VIDEO_PROCESS_JOB,
+  VIDEO_PROCESSING_QUEUE,
+} from '../queue/queue.constants';
 import { StorageService } from '../storage/storage.service';
 import {
   cleanAllTables,
@@ -21,6 +32,7 @@ describe('VideosService (integration, real DB and MinIO)', () => {
   let module: TestingModule;
   let service: VideosService;
   let storage: StorageService;
+  let queue: Queue;
   let dataSource: DataSource;
   let videoRepository: Repository<Video>;
   let user: User;
@@ -36,11 +48,13 @@ describe('VideosService (integration, real DB and MinIO)', () => {
     await module.init();
     service = module.get(VideosService);
     storage = module.get(StorageService);
+    queue = module.get<Queue>(getQueueToken(VIDEO_PROCESSING_QUEUE));
     dataSource = module.get(DataSource);
     videoRepository = dataSource.getRepository(Video);
   });
 
   afterAll(async () => {
+    await queue.obliterate({ force: true });
     await storage.deletePrefix('videos/');
     await module.close();
   });
@@ -49,6 +63,7 @@ describe('VideosService (integration, real DB and MinIO)', () => {
     jest.restoreAllMocks();
     await cleanAllTables(dataSource);
     await storage.deletePrefix('videos/');
+    await queue.obliterate({ force: true });
     user = await dataSource
       .getRepository(User)
       .save({ email: 'uploader@example.com', password: 'hashed' });
@@ -125,6 +140,172 @@ describe('VideosService (integration, real DB and MinIO)', () => {
       await expect(storage.listParts(key, uploadId)).rejects.toMatchObject({
         name: 'NoSuchUpload',
       });
+    });
+  });
+
+  describe('complete', () => {
+    const SIZE = 12 * MIB;
+    const PART_SIZES = [5 * MIB, 5 * MIB, 2 * MIB];
+
+    /** Starts an upload and PUTs the given parts (1-based numbers) to storage. */
+    async function startUpload(
+      partNumbers: number[] = [1, 2, 3],
+      size = SIZE,
+    ): Promise<{ publicId: string; urls: Map<number, string> }> {
+      const initiated = await service.initiate(user.id, {
+        filename: 'aula.mp4',
+        size,
+        content_type: 'video/mp4',
+      });
+      const urls = new Map(initiated.parts.map((p) => [p.part_number, p.url]));
+      for (const partNumber of partNumbers) {
+        await putPart(urls.get(partNumber)!, PART_SIZES[partNumber - 1]);
+      }
+      return { publicId: initiated.public_id, urls };
+    }
+
+    async function putPart(url: string, bytes: number): Promise<void> {
+      const res = await fetch(url, {
+        method: 'PUT',
+        body: new Uint8Array(bytes),
+      });
+      await res.arrayBuffer();
+      expect(res.status).toBe(200);
+    }
+
+    async function loadVideo(publicId: string): Promise<Video> {
+      return videoRepository.findOneByOrFail({ public_id: publicId });
+    }
+
+    it('should assemble the final object, flip to processing and enqueue one job', async () => {
+      const { publicId } = await startUpload();
+
+      const result = await service.complete(user.id, publicId);
+
+      expect(result).toEqual({ public_id: publicId, status: 'processing' });
+      const video = await loadVideo(publicId);
+      expect(video.status).toBe(VideoStatus.Processing);
+      await expect(storage.headObject(video.storage_key)).resolves.toEqual({
+        contentLength: SIZE,
+      });
+      const jobs = await queue.getJobs(['waiting', 'delayed', 'active']);
+      expect(jobs).toHaveLength(1);
+      expect(jobs[0]).toMatchObject({
+        id: video.id,
+        name: VIDEO_PROCESS_JOB,
+        data: { videoId: video.id },
+      });
+    });
+
+    it('should keep a single job when called repeatedly', async () => {
+      const { publicId } = await startUpload();
+
+      await service.complete(user.id, publicId);
+      const again = await service.complete(user.id, publicId);
+
+      expect(again.status).toBe('processing');
+      expect(
+        await queue.getJobs(['waiting', 'delayed', 'active']),
+      ).toHaveLength(1);
+    });
+
+    it('should re-enqueue a processing video whose job is gone', async () => {
+      const { publicId } = await startUpload();
+      await service.complete(user.id, publicId);
+      await queue.obliterate({ force: true });
+
+      await service.complete(user.id, publicId);
+
+      expect(
+        await queue.getJobs(['waiting', 'delayed', 'active']),
+      ).toHaveLength(1);
+    });
+
+    it('should reject a missing part, keep the draft open and succeed once the part is sent', async () => {
+      const { publicId, urls } = await startUpload([1, 2]);
+
+      await expect(service.complete(user.id, publicId)).rejects.toBeInstanceOf(
+        UploadIncompleteException,
+      );
+      expect((await loadVideo(publicId)).status).toBe(VideoStatus.Draft);
+      expect(await queue.getJobs(['waiting', 'delayed', 'active'])).toEqual([]);
+
+      await putPart(urls.get(3)!, PART_SIZES[2]);
+      const result = await service.complete(user.id, publicId);
+
+      expect(result.status).toBe('processing');
+    });
+
+    it('should reject a part of the wrong size without completing the upload', async () => {
+      const initiated = await service.initiate(user.id, {
+        filename: 'aula.mp4',
+        size: SIZE,
+        content_type: 'video/mp4',
+      });
+      const [first, second, third] = initiated.parts;
+      await putPart(first.url, 5 * MIB);
+      await putPart(second.url, 4 * MIB);
+      await putPart(third.url, 2 * MIB);
+
+      await expect(
+        service.complete(user.id, initiated.public_id),
+      ).rejects.toBeInstanceOf(UploadIncompleteException);
+
+      const video = await loadVideo(initiated.public_id);
+      expect(video.status).toBe(VideoStatus.Draft);
+      await expect(
+        storage.listParts(video.storage_key, video.upload_id!),
+      ).resolves.toHaveLength(3);
+    });
+
+    it('should remove the object and the draft when the final size differs from the declared one', async () => {
+      const { publicId } = await startUpload();
+      const video = await loadVideo(publicId);
+      jest
+        .spyOn(storage, 'headObject')
+        .mockResolvedValue({ contentLength: SIZE - 1 });
+
+      await expect(service.complete(user.id, publicId)).rejects.toBeInstanceOf(
+        UploadIncompleteException,
+      );
+
+      expect(await videoRepository.count()).toBe(0);
+      jest.restoreAllMocks();
+      await expect(storage.headObject(video.storage_key)).rejects.toMatchObject(
+        { name: 'NotFound' },
+      );
+      expect(await queue.getJobs(['waiting', 'delayed', 'active'])).toEqual([]);
+    });
+
+    it.each([VideoStatus.Ready, VideoStatus.Failed])(
+      'should refuse a %s video',
+      async (status) => {
+        const { publicId } = await startUpload([]);
+        await videoRepository.update({ public_id: publicId }, { status });
+
+        await expect(
+          service.complete(user.id, publicId),
+        ).rejects.toBeInstanceOf(InvalidVideoStatusException);
+        expect((await loadVideo(publicId)).status).toBe(status);
+      },
+    );
+
+    it('should answer as not found to another user and to an unknown public id', async () => {
+      const { publicId } = await startUpload([]);
+      const other = await dataSource
+        .getRepository(User)
+        .save({ email: 'other@example.com', password: 'hashed' });
+      await dataSource
+        .getRepository(Channel)
+        .save({ name: 'Other', nickname: 'other', user_id: other.id });
+
+      await expect(service.complete(other.id, publicId)).rejects.toBeInstanceOf(
+        VideoNotFoundException,
+      );
+      await expect(
+        service.complete(user.id, 'AAAAAAAAAAA'),
+      ).rejects.toBeInstanceOf(VideoNotFoundException);
+      expect((await loadVideo(publicId)).status).toBe(VideoStatus.Draft);
     });
   });
 });

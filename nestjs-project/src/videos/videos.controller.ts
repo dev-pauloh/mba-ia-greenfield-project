@@ -1,7 +1,15 @@
-import { Body, Controller, HttpCode, HttpStatus, Post } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  HttpCode,
+  HttpStatus,
+  Param,
+  Post,
+} from '@nestjs/common';
 import {
   ApiBearerAuth,
   ApiOperation,
+  ApiParam,
   ApiResponse,
   ApiTags,
   getSchemaPath,
@@ -9,6 +17,7 @@ import {
 import type { JwtPayload } from '../auth/auth.types';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import { ApiErrorEnvelope } from '../common/openapi/api-error-envelope.dto';
+import { CompleteUploadResponseDto } from './dto/complete-upload-response.dto';
 import { InitiateUploadDto } from './dto/initiate-upload.dto';
 import { InitiateUploadResponseDto } from './dto/initiate-upload-response.dto';
 import { VideosService } from './videos.service';
@@ -52,5 +61,45 @@ export class VideosController {
     @Body() dto: InitiateUploadDto,
   ): Promise<InitiateUploadResponseDto> {
     return this.videosService.initiate(user.sub, dto);
+  }
+
+  @Post(':publicId/complete')
+  @HttpCode(HttpStatus.ACCEPTED)
+  @ApiOperation({
+    summary: 'Complete a video upload',
+    description:
+      'Checks the uploaded parts against the part plan, closes the multipart upload, verifies the final size and queues the video for processing. Calling it again while the video is `processing` only re-queues it.',
+  })
+  @ApiParam({
+    name: 'publicId',
+    description: '11-character public identifier of the video',
+    example: 'dBjftJeZ4CV',
+  })
+  @ApiResponse({
+    status: 202,
+    description: 'The video is processing',
+    type: CompleteUploadResponseDto,
+  })
+  @ApiResponse({
+    status: 401,
+    description: 'Missing or invalid access token',
+    schema: { $ref: getSchemaPath(ApiErrorEnvelope) },
+  })
+  @ApiResponse({
+    status: 404,
+    description: 'VIDEO_NOT_FOUND: unknown video or not owned by the caller',
+    schema: { $ref: getSchemaPath(ApiErrorEnvelope) },
+  })
+  @ApiResponse({
+    status: 409,
+    description:
+      'UPLOAD_INCOMPLETE: the parts do not match the plan or the final size differs from the declared one (in that case the object and the draft are removed); INVALID_VIDEO_STATUS: the video is ready or failed',
+    schema: { $ref: getSchemaPath(ApiErrorEnvelope) },
+  })
+  complete(
+    @CurrentUser() user: JwtPayload,
+    @Param('publicId') publicId: string,
+  ): Promise<CompleteUploadResponseDto> {
+    return this.videosService.complete(user.sub, publicId);
   }
 }
