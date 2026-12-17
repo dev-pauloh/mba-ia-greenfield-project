@@ -1,7 +1,7 @@
 # phase-03-videos — Progress
 
 **Status:** in_progress
-**SIs:** 10/12 completed
+**SIs:** 11/12 completed
 
 ### SI-03.1 — Infra: dependências, serviços de storage e fila, ffmpeg e configuração
 - **Status:** completed
@@ -114,9 +114,19 @@
   - A video whose `markFailed`/`markReady` returned `false` is already terminal or not `processing`; the worker is expected to treat that as a no-op, not an error (redelivery after a crash).
 
 ### SI-03.11 — Worker de processamento de vídeo (processor, entrypoint e serviço Compose)
-- **Status:** pending
-- **Tests:** pending
-- **Observations:** none
+- **Status:** completed
+- **Tests:** full suite 367 passing + e2e 81 passing (new: `video.processor.spec.ts` 20, `worker.module.spec.ts` 1, `video.processor.integration-spec.ts` 10); tsc, eslint and `nest build` clean
+- **Observations:**
+  - Files: `src/worker/{video.processor.ts, worker.module.ts}`, `src/worker.ts`, `tsconfig.worker.json`; edited `package.json` (`build:worker`, `start:worker`), `tsconfig.json` and `tsconfig.build.json` (exclude `dist-worker`), `.gitignore` (`/dist-worker`) and `compose.yaml` (`video-worker`). `git status` after `npm run build:worker` lists nothing from `dist-worker`; `tsc --noEmit` and `nest build` ignore it.
+  - **`WorkerModule` lists `entities: [Video, Channel, User]` explicitly** instead of `autoLoadEntities`: the API gets `User` through `AuthModule`, which the worker does not load, and `Channel`'s one-to-one needs it. The module spec resolves the metadata of the three entities against the real database.
+  - **Real-stack check of the Compose criterion:** `docker compose up -d video-worker` built `dist-worker`, logged "Video worker started" with no HTTP server and no TypeORM metadata error. With the API not running (not started on purpose), a script played the API's part against the dev queue prefix: it inserted a `processing` video, uploaded an MP4 to the dev bucket and enqueued `video.process`. The worker moved it to `ready` with `duration 2`, the curated metadata and a 9343-byte `image/jpeg` thumbnail. The script removed its rows, objects and job afterwards (dev DB checked: 0 leftovers). I then stopped `video-worker`, which I had started.
+  - **`failure_reason` and the job's `failedReason` never carry tool output:** `NoVideoStreamError` becomes `UnrecoverableError` with a fixed message, and other media errors are rethrown with URLs replaced by `<url>`, because ffprobe/ffmpeg messages embed the presigned URL and BullMQ stores the message in Redis. The reasons written to the row are the constants `NO_VIDEO_STREAM_REASON` and `ATTEMPTS_EXHAUSTED_REASON`. Mutation checks, each killed by tests: treating every failure as final, dropping the `status = 'processing'` check, removing the URL redaction.
+  - `job.attemptsMade` semantics verified empirically against BullMQ 6: it counts the attempt that just failed, so the `failed` handler sees `1` after the first failure and `3` after the third; a retry that succeeds ends with `attemptsMade = 2` and never calls `markFailed`.
+  - `MEDIA_READ_URL_TTL_SECONDS = 3600` is a constant in `video.processor.ts` (no env key was planned); each attempt signs a new URL. Worker concurrency is BullMQ's default (1), which suits CPU-bound ffmpeg.
+  - The worker validates the same env schema as the API (`envValidationSchema`), so it needs the shared `.env` (JWT secrets, mail keys) even though it uses none of them; Compose gets it through the bind-mounted project directory, like `nestjs-api`. No `restart` policy was added to `video-worker` (the plan has none).
+  - **Known gap (plan silent), the most important of this SI:** if `markFailed` itself fails in the `failed` handler (e.g. a database blip), the error is only logged, the job stays in BullMQ's failed set and the video stays `processing`. Calling `complete` again does not recover it: `jobId = videoId` makes `enqueue` a no-op while the old failed/completed job still exists, and job retention is BullMQ's default (nothing is removed). Same family as the retention follow-up from SI-03.4; a reconciliation sweep or `removeOnFail`/`removeOnComplete` plus re-enqueue would fix it.
+  - Graceful shutdown: `enableShutdownHooks` closes the BullMQ worker on SIGTERM/SIGINT, which waits for the active job; Compose's default 10 s grace period can kill a long ffmpeg run first, in which case BullMQ's stalled-job check redelivers it. Not tuned (`stop_grace_period`).
+  - Test isolation: the integration spec runs a real worker inside Jest on `QUEUE_PREFIX=streamtube-test` and the test bucket, so the Compose worker (`streamtube` prefix) never sees its jobs and vice versa.
 
 ### SI-03.12 — Teste e2e do fluxo completo: upload, processamento e streaming
 - **Status:** pending

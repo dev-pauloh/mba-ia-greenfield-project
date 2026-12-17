@@ -17,6 +17,25 @@ services:
       redis:
         condition: service_healthy
 
+  video-worker:
+    # Same image and code as nestjs-api, but a separate process: it consumes the
+    # video-processing queue and runs ffmpeg, with no HTTP server. It runs from
+    # its own build output (dist-worker) so an API build in the shared volume
+    # can never delete files from under it (phase-03-videos/TD-05).
+    build:
+      context: .
+      dockerfile: Dockerfile.dev
+    command: ["sh", "-c", "npm run build:worker && npm run start:worker"]
+    volumes:
+      - .:/home/node/app
+    depends_on:
+      db:
+        condition: service_healthy
+      minio:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
   db:
     image: postgres:17
     ports:
