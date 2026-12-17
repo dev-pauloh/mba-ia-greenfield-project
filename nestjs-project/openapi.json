@@ -438,6 +438,74 @@
           "auth"
         ]
       }
+    },
+    "/videos": {
+      "post": {
+        "description": "Pre-registers the video as a draft in the authenticated user's channel, opens a multipart upload in the object storage and returns one presigned URL per part. The client PUTs each part directly to storage; the file bytes never pass through the API.",
+        "operationId": "VideosController_initiate",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/InitiateUploadDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Draft created; the part plan with presigned URLs",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InitiateUploadResponseDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation failed (missing field, size outside 1 byte..10 GiB, filename too long, content_type not allowed)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid access token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorEnvelope"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The storage call failed; the draft was removed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "access-token": []
+          }
+        ],
+        "summary": "Start a video upload",
+        "tags": [
+          "videos"
+        ]
+      }
     }
   },
   "info": {
@@ -480,6 +548,69 @@
       "ResetPasswordDto": {
         "type": "object",
         "properties": {}
+      },
+      "InitiateUploadDto": {
+        "type": "object",
+        "properties": {}
+      },
+      "UploadPartUrlDto": {
+        "type": "object",
+        "properties": {
+          "part_number": {
+            "type": "number",
+            "description": "1-based part number",
+            "example": 1
+          },
+          "url": {
+            "type": "string",
+            "description": "Presigned URL the client PUTs this part to, signed for the public storage endpoint",
+            "example": "http://localhost:9000/streamtube-media/videos/<id>/original?..."
+          }
+        },
+        "required": [
+          "part_number",
+          "url"
+        ]
+      },
+      "InitiateUploadResponseDto": {
+        "type": "object",
+        "properties": {
+          "public_id": {
+            "type": "string",
+            "description": "11-character base64url public identifier of the video",
+            "example": "dBjftJeZ4CV"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "draft"
+            ],
+            "example": "draft"
+          },
+          "part_size": {
+            "type": "number",
+            "description": "Size in bytes of every part except the last",
+            "example": 67108864
+          },
+          "part_count": {
+            "type": "number",
+            "description": "ceil(size / part_size)",
+            "example": 3
+          },
+          "parts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/UploadPartUrlDto"
+            }
+          }
+        },
+        "required": [
+          "public_id",
+          "status",
+          "part_size",
+          "part_count",
+          "parts"
+        ]
       },
       "ApiErrorEnvelope": {
         "type": "object",

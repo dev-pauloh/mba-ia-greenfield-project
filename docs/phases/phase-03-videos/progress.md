@@ -1,7 +1,7 @@
 # phase-03-videos — Progress
 
 **Status:** in_progress
-**SIs:** 4/12 completed
+**SIs:** 5/12 completed
 
 ### SI-03.1 — Infra: dependências, serviços de storage e fila, ffmpeg e configuração
 - **Status:** completed
@@ -44,9 +44,17 @@
   - Test isolation verified: with `QUEUE_PREFIX=streamtube-test` a job is invisible to a queue under BullMQ's default prefix `bull` and under the app default `streamtube`.
 
 ### SI-03.5 — Endpoint POST /videos (iniciar upload)
-- **Status:** pending
-- **Tests:** pending
-- **Observations:** none
+- **Status:** completed
+- **Tests:** full suite 237 passing + e2e 56 passing (new: part-plan 6, videos.service unit 15, videos.service integration 4, channels `findByUserId` 2, `test/videos-initiate.e2e-spec.ts` 4); tsc and eslint clean
+- **Observations:**
+  - E2E file was authored from `specs/videos-initiate.plan.md` (`target_file: test/videos-initiate.e2e-spec.ts`; scenarios 1.1, 1.2, 2.1, 3.1 → 4 tests, one `describe` per app instance because 1.2 needs a different app). The SI's own Tests table lists no e2e row; the spec supplied it.
+  - Added shared e2e helper `test/helpers/e2e-app.ts` (`createE2eApp` applying the `main.ts` pipe/filters, `registerConfirmAndLogin`, `resetRateLimits`) for the SIs 03.6/03.7/03.9/03.12 e2e specs. `auth.e2e-spec.ts` keeps its own copy (untouched, out of scope).
+  - **`content_type` allowlist is validated by a custom decorator** (`IsAllowedVideoMimeType`) that reads `videosConfig().allowedMimeTypes` at request time. A static `@IsIn(list)` would capture the allowlist at import time, before `ConfigModule` loads `.env` into `process.env`, silently ignoring `VIDEO_ALLOWED_MIME_TYPES` from `.env`. The max size is the exported constant `VIDEO_MAX_SIZE_BYTES`.
+  - The video `id` is generated in the app (`randomUUID`) so the insert can already carry `storage_key = videos/{id}/original` in a single INSERT; `public_id` collisions retry up to 5 times keeping the same id. `isPgUniqueViolationOnColumn` was extracted to `src/common/database/pg-errors.util.ts`; `ChannelsService` still has its own private copy (refactor is out of scope — follow-up to reuse the shared one).
+  - Compensation also aborts the multipart upload when the failure happens after it was opened (e.g. presigning fails), and compensation errors are logged, never masking the original error (`.then/.catch` avoided per the async convention).
+  - A user without a channel makes `initiate` throw a plain `Error` (500): registration always creates the channel, so it is a broken invariant, and the Error Catalog defines no code for it.
+  - **Pre-existing limitation (not fixed):** `npm run openapi:export` runs through ts-node, which does not apply the Nest Swagger CLI plugin, so request DTOs export with empty `properties` — `RegisterDto` and the other auth DTOs already do in the committed `openapi.json`. `InitiateUploadDto` follows the same convention (class-validator only) and shows up empty; the response DTOs have explicit `@ApiProperty` and export fully. Follow-up: make the export go through the plugin (e.g. build first, or `PluginMetadataGenerator`).
+  - `openapi.json` regenerated (+131 lines: `POST /videos`, 3 new schemas).
 
 ### SI-03.6 — Endpoint POST /videos/:publicId/complete (concluir upload)
 - **Status:** pending

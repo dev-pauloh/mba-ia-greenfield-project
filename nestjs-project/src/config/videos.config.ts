@@ -1,10 +1,13 @@
 import { registerAs } from '@nestjs/config';
 
+/** 10 GiB. A hard limit, not an environment setting. */
+export const VIDEO_MAX_SIZE_BYTES = 10_737_418_240;
+
 export const DEFAULT_VIDEO_ALLOWED_MIME_TYPES =
   'video/mp4,video/quicktime,video/webm,video/x-matroska';
 
 export default registerAs('videos', () => ({
-  maxSizeBytes: 10_737_418_240,
+  maxSizeBytes: VIDEO_MAX_SIZE_BYTES,
   uploadPartSize: parseInt(process.env.UPLOAD_PART_SIZE || '67108864', 10),
   allowedMimeTypes: (
     process.env.VIDEO_ALLOWED_MIME_TYPES || DEFAULT_VIDEO_ALLOWED_MIME_TYPES
