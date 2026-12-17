@@ -1,7 +1,7 @@
 # phase-03-videos — Progress
 
 **Status:** in_progress
-**SIs:** 11/12 completed
+**SIs:** 12/12 completed
 
 ### SI-03.1 — Infra: dependências, serviços de storage e fila, ffmpeg e configuração
 - **Status:** completed
@@ -129,7 +129,14 @@
   - Test isolation: the integration spec runs a real worker inside Jest on `QUEUE_PREFIX=streamtube-test` and the test bucket, so the Compose worker (`streamtube` prefix) never sees its jobs and vice versa.
 
 ### SI-03.12 — Teste e2e do fluxo completo: upload, processamento e streaming
-- **Status:** pending
-- **Tests:** pending
-- **Observations:** none
-
+- **Status:** completed
+- **Tests:** full suite 367 passing + e2e 84 passing, run twice in a row with identical results (new: `test/videos-flow.e2e-spec.ts` 3); tsc, eslint and `nest build` clean
+- **Observations:**
+  - No `**Test Specs:**` for this SI (the plan lists none), so the e2e was written from the Technical actions. Files: `test/videos-flow.e2e-spec.ts`, `test/helpers/video-fixture.ts`, `test/helpers/wait-for.ts`.
+  - The fixture is generated with `ffmpeg -f lavfi` (`testsrc2`, 640x480, 3 s, constant 20 Mbit/s H.264) into a temporary directory removed afterwards: 7.2 MB, so the upload takes 2 test parts (5 MiB). No binary is committed. The helper throws if the file ever fits in one part.
+  - Flow tests: (1) initiate → PUT 2 parts → complete → poll `GET /videos/:publicId` until `ready` (duration ≈ 3 s, width/height 640x480) → `stream-url` with `Range: bytes=0-1023` returns `206` with exactly 1024 bytes and `Content-Range: bytes 0-1023/<size>` → `download-url` returns `200`, an attachment with `filename*=UTF-8''aula%20%C3%A7%C3%A3o.mp4` and a body byte-equal to the upload; (2) isolation of the job; (3) a non-video file ends `failed` with the curated reason and both media URLs answer `409 VIDEO_NOT_READY` (not required by the plan; it exercises the failure path through the HTTP API).
+  - The `WorkerModule` runs in the same Jest process as the API app, on the test queue prefix and bucket. The spec sets `jest.setTimeout(60000)`: the e2e config keeps Jest's 5 s default, shorter than the 30 s the polling helper allows (found because the first mutation run failed at 5.2 s instead of timing out in the helper).
+  - **Isolation from the Compose worker verified twice:** the job key exists under `streamtube-test:video-processing:*` and not under the dev prefix (a plain ioredis `EXISTS`, so the test never writes to the dev namespace; my first version used a `Queue` on the dev prefix, which creates a `meta` key there, and was replaced); and with `docker compose up -d video-worker` running during the whole flow spec, its log shows nothing for those jobs. I stopped that worker afterwards.
+  - Mutation checks, each killed: the worker never started (flow test fails), and the dev prefix set equal to the test prefix (isolation test fails).
+  - **Two consecutive `npm run test:e2e` runs** pass (8 suites, 84 tests each) and leave identical residue, so nothing accumulates: test bucket empty, `videos` 0 rows, Redis test prefix only the `video-processing:meta` key (queue registration). One `users` row stays (`uploader@example.com`): `videos-initiate.e2e-spec.ts` does not wipe in its `afterAll` and it is not the last spec in the order, so later specs clean it in their `beforeEach`. Not touched here (another SI's spec); harmless today.
+  - The dev keys in Redis under `streamtube:video-processing:*` (`id`, `meta`, `events`) come from my manual check of the Compose worker in SI-03.11, not from the tests; they are queue bookkeeping, no jobs.
