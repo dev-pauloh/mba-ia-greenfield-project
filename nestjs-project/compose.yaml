@@ -12,6 +12,29 @@ services:
         condition: service_healthy
       mailpit:
         condition: service_started
+      minio:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  video-worker:
+    # Same image and code as nestjs-api, but a separate process: it consumes the
+    # video-processing queue and runs ffmpeg, with no HTTP server. It runs from
+    # its own build output (dist-worker) so an API build in the shared volume
+    # can never delete files from under it (phase-03-videos/TD-05).
+    build:
+      context: .
+      dockerfile: Dockerfile.dev
+    command: ["sh", "-c", "npm run build:worker && npm run start:worker"]
+    volumes:
+      - .:/home/node/app
+    depends_on:
+      db:
+        condition: service_healthy
+      minio:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
 
   db:
     image: postgres:17
@@ -33,4 +56,41 @@ services:
       - "1025:1025"
       - "8025:8025"
 
+  minio:
+    # MinIO no longer publishes official images (phase-03-videos/TD-14); pinned by digest for reproducibility.
+    image: cgr.dev/chainguard/minio@sha256:3614fc2e165a6ac257b6481a0ce244522e3caeff331dae97ce80620cf1720486
+    command: ["server", "/data", "--console-address", ":9001"]
+    ports:
+      - "9000:9000"
+      - "9001:9001"
+    environment:
+      - MINIO_ROOT_USER=minioadmin
+      - MINIO_ROOT_PASSWORD=minioadmin
+    volumes:
+      - minio-data:/data
+    healthcheck:
+      # The image has no curl/wget; probe the liveness endpoint with bash's /dev/tcp.
+      test:
+        - CMD
+        - bash
+        - -c
+        - >-
+          exec 3<>/dev/tcp/127.0.0.1/9000 &&
+          printf 'GET /minio/health/live HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n' >&3 &&
+          read -r status <&3 && [[ "$$status" == *" 200 "* ]]
+      interval: 5s
+      timeout: 5s
+      retries: 5
 
+  redis:
+    image: redis:7-alpine
+    # BullMQ requires noeviction, otherwise Redis may evict job keys under memory pressure.
+    command: ["redis-server", "--maxmemory-policy", "noeviction"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+volumes:
+  minio-data:

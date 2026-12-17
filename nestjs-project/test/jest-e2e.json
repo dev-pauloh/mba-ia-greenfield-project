@@ -4,7 +4,10 @@
   "testEnvironment": "node",
   "testRegex": ".e2e-spec.ts$",
   "transform": {
-    "^.+\\.(t|j)s$": "ts-jest"
+    "^.+\\.(t|j)s$": ["ts-jest", { "tsconfig": { "allowJs": true } }]
   },
-  "setupFiles": ["dotenv/config"]
+  "transformIgnorePatterns": [
+    "/node_modules/(?!(@nestjs/bullmq|@nestjs/bull-shared)/)"
+  ],
+  "setupFiles": ["dotenv/config", "<rootDir>/../src/test/set-test-env.ts"]
 }
