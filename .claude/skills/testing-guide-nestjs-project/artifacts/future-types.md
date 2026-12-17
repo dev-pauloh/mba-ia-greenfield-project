@@ -2,7 +2,7 @@
 
 # Future Types
 
-Proactive guidance for NestJS artifact types not yet present in the project but likely to be added based on the project plan (authentication, video processing, email, queues).
+Proactive guidance for NestJS artifact types that may be added as the project grows. Queue processors have since been implemented (see that section).
 
 ---
 
@@ -50,7 +50,7 @@ describe('UserRegisteredHandler', () => {
 
 ## Queue Consumers / Processors
 
-When the project adds queue processing (e.g., BullMQ for video transcoding):
+Implemented in Phase 03: `src/worker/video.processor.ts` (BullMQ consumer of `video-processing`), tested by `video.processor.spec.ts` (unit, mocked deps) and `video.processor.integration-spec.ts` (real `WorkerModule`, PostgreSQL, MinIO and Redis). The guidance below applies to new processors:
 
 **What to test:**
 - Processor correctly handles job data

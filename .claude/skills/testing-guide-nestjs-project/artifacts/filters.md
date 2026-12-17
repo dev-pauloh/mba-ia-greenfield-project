@@ -123,6 +123,8 @@ it('should return 404 when user not found', () => {
 
 ## Examples from project
 
-No exception filters exist yet. Expected per project plan:
-- **DomainExceptionFilter** — maps domain exceptions (`EntityNotFoundException`, `DuplicateEntityException`, `InvalidCredentialsException`) to HTTP responses
-- Per project rules, services throw domain exceptions (not HTTP exceptions), so this filter is essential
+Implemented, both registered globally in `main.ts` (and reproduced in the E2E app setup):
+- **DomainExceptionFilter** — maps `DomainException` subclasses (each with `errorCode` and `httpStatus`, e.g. `VIDEO_NOT_FOUND` 404, `VIDEO_NOT_READY` 409) to the error envelope → unit `domain-exception.filter.spec.ts` + E2E
+- **ValidationExceptionFilter** — maps `ValidationPipe` errors to the same envelope → unit `validation-exception.filter.spec.ts` + E2E
+
+Per project rules, services throw domain exceptions (not HTTP exceptions), so these filters are essential.
