@@ -1,7 +1,7 @@
 # phase-03-videos — Progress
 
 **Status:** in_progress
-**SIs:** 1/12 completed
+**SIs:** 2/12 completed
 
 ### SI-03.1 — Infra: dependências, serviços de storage e fila, ffmpeg e configuração
 - **Status:** completed
@@ -15,9 +15,13 @@
   - Local gitignored `nestjs-project/.env` was also appended with the new dev keys (required, otherwise AppModule validation fails). Test-only values (test bucket, `QUEUE_PREFIX`, `S3_PUBLIC_ENDPOINT=http://minio:9000`, `UPLOAD_PART_SIZE=5242880`) are only documented in `.env.example`; the mechanism that applies them to Jest runs is not defined yet and must be settled by the first SI whose tests use MinIO/Redis (SI-03.3).
 
 ### SI-03.2 — Criar entidade Video, migration e VideosModule
-- **Status:** pending
-- **Tests:** pending
-- **Observations:** none
+- **Status:** completed
+- **Tests:** 131 passing in affected suites (videos, database, channels, users, auth; 4 new test files + updated migrations spec); e2e 52 passing; tsc and eslint clean
+- **Observations:**
+  - Added the inverse side `Channel.videos` (`@OneToMany`) to `channel.entity.ts`, per the project entity rule "define both sides of a relationship" and the Data Model ("Channel has many Video"); the SI text only lists the `@ManyToOne`.
+  - Because `Channel` now references `Video` and `cleanAllTables` deletes from `videos`, `Video` was added to the `ALL_ENTITIES` array in 10 existing spec files (auth, channels, users) and to the migrations spec; mechanical, no behavior change.
+  - `CreateVideos1797511845755` was generated via the TypeORM CLI (dev DB had no tables, so existing migrations were run first) and formatted with Prettier. The timestamp comes from the container clock (later than the previous migrations, so ordering is fine). `migration:run` and `migration:revert` verified on the dev DB, including removal of `videos_status_enum`.
+  - `VideosModule` exports `TypeOrmModule` (mirrors `ChannelsModule`) and is registered in `AppModule`; `VideoStatus` enum and `VideoMetadata` interface live in `video.entity.ts`.
 
 ### SI-03.3 — Criar StorageModule (S3/MinIO com endpoints interno e público)
 - **Status:** pending
