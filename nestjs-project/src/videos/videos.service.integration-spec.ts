@@ -553,4 +553,173 @@ describe('VideosService (integration, real DB and MinIO)', () => {
       }
     });
   });
+
+  describe('findById and terminal transitions', () => {
+    const result = {
+      duration: 12.5,
+      metadata: {
+        width: 320,
+        height: 240,
+        video_codec: 'h264',
+        container_format: 'mov,mp4,m4a,3gp,3g2,mj2',
+        bitrate: 128000,
+      },
+      thumbnailKey: 'videos/x/thumbnail.jpg',
+    };
+
+    async function videoIn(status: VideoStatus): Promise<Video> {
+      const initiated = await service.initiate(user.id, {
+        filename: 'aula.mp4',
+        size: 12 * MIB,
+        content_type: 'video/mp4',
+      });
+      const video = await videoRepository.findOneByOrFail({
+        public_id: initiated.public_id,
+      });
+      await videoRepository.update(video.id, { status });
+      return videoRepository.findOneByOrFail({ id: video.id });
+    }
+
+    const reload = (id: string) => videoRepository.findOneByOrFail({ id });
+
+    describe('findById', () => {
+      it('should return the video by its internal id', async () => {
+        const video = await videoIn(VideoStatus.Processing);
+
+        const found = await service.findById(video.id);
+
+        expect(found).toMatchObject({
+          id: video.id,
+          public_id: video.public_id,
+        });
+      });
+
+      it('should return null for an id that does not exist', async () => {
+        await expect(
+          service.findById('00000000-0000-4000-8000-000000000000'),
+        ).resolves.toBeNull();
+      });
+    });
+
+    describe('markReady', () => {
+      it('should persist status, duration, metadata and thumbnail key from processing', async () => {
+        const video = await videoIn(VideoStatus.Processing);
+
+        const changed = await service.markReady(video.id, result);
+
+        expect(changed).toBe(true);
+        expect(await reload(video.id)).toMatchObject({
+          status: VideoStatus.Ready,
+          duration: 12.5,
+          metadata: result.metadata,
+          thumbnail_key: 'videos/x/thumbnail.jpg',
+          failure_reason: null,
+        });
+      });
+
+      it('should move updated_at forward', async () => {
+        const video = await videoIn(VideoStatus.Processing);
+
+        await service.markReady(video.id, result);
+
+        expect((await reload(video.id)).updated_at.getTime()).toBeGreaterThan(
+          video.updated_at.getTime(),
+        );
+      });
+
+      it('should accept a null duration when the container declares none', async () => {
+        const video = await videoIn(VideoStatus.Processing);
+
+        await service.markReady(video.id, { ...result, duration: null });
+
+        expect(await reload(video.id)).toMatchObject({
+          status: VideoStatus.Ready,
+          duration: null,
+        });
+      });
+
+      it.each([VideoStatus.Draft, VideoStatus.Ready, VideoStatus.Failed])(
+        'should leave a %s video untouched and report that nothing changed',
+        async (status) => {
+          const video = await videoIn(status);
+
+          const changed = await service.markReady(video.id, result);
+
+          expect(changed).toBe(false);
+          expect(await reload(video.id)).toMatchObject({
+            status,
+            duration: null,
+            metadata: null,
+            thumbnail_key: null,
+          });
+        },
+      );
+
+      it('should report that nothing changed for an unknown id', async () => {
+        await expect(
+          service.markReady('00000000-0000-4000-8000-000000000000', result),
+        ).resolves.toBe(false);
+      });
+    });
+
+    describe('markFailed', () => {
+      it('should persist status and failure reason from processing', async () => {
+        const video = await videoIn(VideoStatus.Processing);
+
+        const changed = await service.markFailed(video.id, 'No video stream');
+
+        expect(changed).toBe(true);
+        expect(await reload(video.id)).toMatchObject({
+          status: VideoStatus.Failed,
+          failure_reason: 'No video stream',
+          duration: null,
+          thumbnail_key: null,
+        });
+      });
+
+      it.each([VideoStatus.Draft, VideoStatus.Ready, VideoStatus.Failed])(
+        'should leave a %s video untouched and report that nothing changed',
+        async (status) => {
+          const video = await videoIn(status);
+
+          const changed = await service.markFailed(video.id, 'late failure');
+
+          expect(changed).toBe(false);
+          expect(await reload(video.id)).toMatchObject({
+            status,
+            failure_reason: null,
+          });
+        },
+      );
+    });
+
+    it('should let exactly one of two racing terminal transitions win', async () => {
+      const video = await videoIn(VideoStatus.Processing);
+
+      const [ready, failed] = await Promise.all([
+        service.markReady(video.id, result),
+        service.markFailed(video.id, 'racing failure'),
+      ]);
+
+      expect([ready, failed].filter(Boolean)).toHaveLength(1);
+      const row = await reload(video.id);
+      expect(row.status).toBe(ready ? VideoStatus.Ready : VideoStatus.Failed);
+      // The loser wrote none of its fields.
+      if (ready) expect(row.failure_reason).toBeNull();
+      else expect(row.thumbnail_key).toBeNull();
+    });
+
+    it('should keep a ready video ready when a failure arrives later', async () => {
+      const video = await videoIn(VideoStatus.Processing);
+      await service.markReady(video.id, result);
+
+      await expect(service.markFailed(video.id, 'late')).resolves.toBe(false);
+
+      expect(await reload(video.id)).toMatchObject({
+        status: VideoStatus.Ready,
+        failure_reason: null,
+        thumbnail_key: 'videos/x/thumbnail.jpg',
+      });
+    });
+  });
 });

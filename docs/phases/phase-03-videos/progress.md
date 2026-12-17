@@ -1,7 +1,7 @@
 # phase-03-videos — Progress
 
 **Status:** in_progress
-**SIs:** 9/12 completed
+**SIs:** 10/12 completed
 
 ### SI-03.1 — Infra: dependências, serviços de storage e fila, ffmpeg e configuração
 - **Status:** completed
@@ -104,9 +104,14 @@
   - `VideoResponseDto` documents `thumbnail` nowhere: the contract in the plan has no thumbnail field, so there is no endpoint to read the thumbnail yet (the worker still stores it at `thumbnail_key`). Not part of this phase's contract; noted for whoever plans the next one.
 
 ### SI-03.10 — Transições terminais de status no módulo de vídeos
-- **Status:** pending
-- **Tests:** pending
-- **Observations:** none
+- **Status:** completed
+- **Tests:** full suite 336 passing + e2e 81 passing (new: videos.service integration +16 for `findById`/`markReady`/`markFailed`, videos.module spec +1); tsc and eslint clean
+- **Observations:**
+  - API for the worker (SI-03.11): `findById(id): Promise<Video | null>`, `markReady(id, { duration: number | null, metadata: VideoMetadata, thumbnailKey: string }): Promise<boolean>`, `markFailed(id, reason: string): Promise<boolean>`. The boolean is `affected === 1`, i.e. whether the row changed. `ProcessingResult` is exported from `videos.service.ts`. `duration` is nullable because `MediaService.probe` returns `null` when the container declares none.
+  - Both writes use `UPDATE ... WHERE id = :id AND status = 'processing'`. Mutation check: removing the status guard fails 8 tests, including the race test (`markReady` and `markFailed` fired together from `processing`: exactly one wins and the loser writes none of its fields) and "a ready video stays ready when a failure arrives later".
+  - `VideosModule` now exports `VideosService` next to `TypeOrmModule` (kept: nothing else was changed in what it already exported). A module spec proves a consuming module can inject it; the Tests table of the plan only lists the integration file, this one-test addition covers action 4.
+  - `failure_reason` is `text`; length limits and message sanitising are left to the worker, which owns what it records.
+  - A video whose `markFailed`/`markReady` returned `false` is already terminal or not `processing`; the worker is expected to treat that as a no-op, not an error (redelivery after a crash).
 
 ### SI-03.11 — Worker de processamento de vídeo (processor, entrypoint e serviço Compose)
 - **Status:** pending

@@ -24,9 +24,20 @@ import type { MediaUrlResponseDto } from './dto/media-url-response.dto';
 import type { InitiateUploadDto } from './dto/initiate-upload.dto';
 import type { InitiateUploadResponseDto } from './dto/initiate-upload-response.dto';
 import { VideoResponseDto } from './dto/video-response.dto';
-import { Video, VideoStatus } from './entities/video.entity';
+import {
+  Video,
+  type VideoMetadata,
+  VideoStatus,
+} from './entities/video.entity';
 import { computePartPlan } from './part-plan.util';
 import { generatePublicId, isValidPublicId } from './public-id.util';
+
+/** What a successful processing run produces for a video. */
+export interface ProcessingResult {
+  duration: number | null;
+  metadata: VideoMetadata;
+  thumbnailKey: string;
+}
 
 const PUBLIC_ID_COLUMN = 'public_id';
 const MAX_PUBLIC_ID_ATTEMPTS = 5;
@@ -151,6 +162,42 @@ export class VideosService {
     return VideoResponseDto.from(
       await this.findOwnedByPublicId(publicId, userId),
     );
+  }
+
+  /** The video with this internal id (the `videoId` of its job), or `null`. */
+  findById(id: string): Promise<Video | null> {
+    return this.videoRepository.findOneBy({ id });
+  }
+
+  /**
+   * `processing → ready`, persisting what processing produced. Applied only
+   * while the video is `processing`, so a terminal state is never overwritten.
+   * @returns whether the row changed.
+   */
+  async markReady(id: string, result: ProcessingResult): Promise<boolean> {
+    const updated = await this.videoRepository.update(
+      { id, status: VideoStatus.Processing },
+      {
+        status: VideoStatus.Ready,
+        duration: result.duration,
+        metadata: result.metadata,
+        thumbnail_key: result.thumbnailKey,
+      },
+    );
+    return updated.affected === 1;
+  }
+
+  /**
+   * `processing → failed`, recording why. Applied only while the video is
+   * `processing`, so a terminal state is never overwritten.
+   * @returns whether the row changed.
+   */
+  async markFailed(id: string, reason: string): Promise<boolean> {
+    const updated = await this.videoRepository.update(
+      { id, status: VideoStatus.Processing },
+      { status: VideoStatus.Failed, failure_reason: reason },
+    );
+    return updated.affected === 1;
   }
 
   /** Presigned URL the player reads (with `Range` requests) straight from storage. */
