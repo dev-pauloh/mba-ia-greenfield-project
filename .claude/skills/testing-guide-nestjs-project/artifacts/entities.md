@@ -102,10 +102,10 @@ describe('User entity (integration)', () => {
 
 ## Examples from project
 
-The project currently has no entities. When entities are created (per project plan: User, Channel, Video, Comment, Like, Subscription), each will need integration tests for:
+Implemented: `User`, `Channel`, `RefreshToken`, `VerificationToken` (Phase 02) and `Video` (Phase 03). Planned: `Comment`, `Like`, `Subscription`. Each needs integration tests for:
 - User: unique email, `select: false` on password, `@CreateDateColumn`
-- Channel: unique slug/name, foreign key to User, cascade behavior
-- Video: unique URL slug, enum for visibility/status, foreign key to Channel
+- Channel: unique `nickname`, unique `user_id` (one channel per user), foreign key to User
+- Video: unique `public_id`, `status` enum (`draft`, `processing`, `ready`, `failed`) defaulting to `draft`, foreign key to Channel (`ON DELETE RESTRICT`) — see `src/videos/entities/video.entity.integration-spec.ts`
 - Comment: nested comments (self-referencing relation), foreign key to Video and User
 - Like: unique compound constraint (user + video), foreign key integrity
 - Subscription: unique compound constraint (subscriber + channel)

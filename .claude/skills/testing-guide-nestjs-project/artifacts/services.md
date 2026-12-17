@@ -160,11 +160,11 @@ describe('UsersService (integration)', () => {
 
 ## Examples from project
 
-Currently only `AppService` exists (scaffolding — no branching, no DB → skip).
-
-When domain services are created:
+`AppService` is scaffolding (no branching, no DB → skip). Domain services:
 - **AuthService** [branching + configured lib (JWT)] → Unit: test login/register/reset branches with mocked UsersService + real JwtModule. Integration: if it directly queries the DB.
 - **UsersService** [DB access + possible branching] → Unit: test branch logic if any (mock repo). Integration: test DB queries with real PostgreSQL.
-- **VideosService** [DB + storage + queue] → Unit: test status transitions, visibility rules (mock deps). Integration: test DB queries, storage uploads (local adapter), queue publishing.
-- **CommentsService** [DB + branching for nesting] → Unit: test nesting depth validation. Integration: test nested comment queries.
-- **ChannelsService** [DB access] → Integration: test slug uniqueness, ownership queries.
+- **VideosService** [DB + storage + queue + branching] → Unit: status transitions, ownership (404 for non-owners), part-plan checks (mocked deps). Integration: conditional status updates on real PostgreSQL, multipart on real MinIO, enqueue on real Redis.
+- **StorageService** [external system only] → Integration against real MinIO (multipart, presigned URLs, `Range` reads).
+- **MediaService** [ffprobe/ffmpeg] → Integration with real ffmpeg reading files served over HTTP.
+- **CommentsService** (planned) [DB + branching for nesting] → Unit: test nesting depth validation. Integration: test nested comment queries.
+- **ChannelsService** [DB access] → Integration: test nickname uniqueness, ownership queries.

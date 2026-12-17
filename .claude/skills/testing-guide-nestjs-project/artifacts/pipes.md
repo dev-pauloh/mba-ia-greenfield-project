@@ -67,6 +67,5 @@ describe('ParsePaginationPipe', () => {
 
 ## Examples from project
 
-No custom pipes exist yet. Potential custom pipes:
-- **ParsePaginationPipe** — transforms query parameters to pagination object
-- **FileValidationPipe** — validates uploaded file type/size for video uploads
+No custom pipes exist; the global `ValidationPipe` (whitelist, forbid non-whitelisted, transform) covers input validation. A file validation pipe is not needed: video files never pass through the API (they go straight to object storage with presigned URLs), and size and content type are validated on `InitiateUploadDto`. Potential custom pipe:
+- **ParsePaginationPipe** — transforms query parameters to a pagination object

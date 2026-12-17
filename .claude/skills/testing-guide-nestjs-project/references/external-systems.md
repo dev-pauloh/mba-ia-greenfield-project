@@ -153,8 +153,8 @@ mailpit:
 // In mail module or config
 {
   transport: {
-    host: process.env.SMTP_HOST ?? 'localhost',
-    port: Number(process.env.SMTP_PORT ?? 1025),
+    host: process.env.MAIL_HOST || 'mailpit',
+    port: parseInt(process.env.MAIL_PORT || '1025', 10),
   },
 }
 ```
@@ -164,14 +164,14 @@ mailpit:
 describe('MailService (integration)', () => {
   beforeEach(async () => {
     // Clear all captured emails via Mailpit API
-    await fetch('http://localhost:8025/api/v1/messages', { method: 'DELETE' });
+    await fetch('http://mailpit:8025/api/v1/messages', { method: 'DELETE' });
   });
 
   it('should send confirmation email', async () => {
     await mailService.sendConfirmation('user@test.com', 'token-123');
 
     // Query Mailpit API for captured emails
-    const response = await fetch('http://localhost:8025/api/v1/messages');
+    const response = await fetch('http://mailpit:8025/api/v1/messages');
     const data = await response.json();
 
     expect(data.messages).toHaveLength(1);
@@ -183,7 +183,7 @@ describe('MailService (integration)', () => {
 
 **Key points:**
 - Mailpit captures ALL emails — no mocking, no side effects
-- Use Mailpit's REST API (`http://localhost:8025/api/v1/messages`) to inspect sent emails
+- Use Mailpit's REST API to inspect sent emails. Tests run inside the `nestjs-api` container, so they call `http://mailpit:8025/api/v1/messages` (helper: `src/test/mailpit.ts`)
 - Clear captured emails in `beforeEach` to ensure test isolation
 - Web UI at `http://localhost:8025` for manual debugging
 - Tests the full SMTP transport path — if the SMTP config is wrong, the test fails

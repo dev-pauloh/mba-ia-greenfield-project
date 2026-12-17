@@ -55,6 +55,6 @@ describe('Request logging middleware', () => {
 
 ## Examples from project
 
-No middleware exists yet. Potential middleware:
+No middleware exists. Potential middleware:
 - **RequestLoggerMiddleware** — logs request method, path, and timing (side-effect → E2E passthrough test)
 - **CorsMiddleware** — if custom CORS logic beyond NestJS's built-in `enableCors()`

@@ -112,13 +112,9 @@ describe('UsersController (e2e)', () => {
 
 ## Examples from project
 
-Currently only `AppController` exists (scaffolding). The existing `app.controller.spec.ts` is a unit test for a controller — this is an anti-pattern per this guide. When real controllers are created, follow the E2E pattern above.
+Implemented controllers (tested by E2E only):
+- **AppController** (`/`) — scaffolding. The existing `app.controller.spec.ts` is a unit test for a controller, an anti-pattern per this guide, kept from the original scaffold
+- **AuthController** (`/auth`) — register, email confirmation, login, refresh, logout, password reset, `me` → `test/auth.e2e-spec.ts`
+- **VideosController** (`/videos`) — initiate upload, complete, cancel, read, stream and download URLs → `test/videos-*.e2e-spec.ts`
 
-Expected controllers per project plan:
-- **UsersController** (`/users`) — registration, profile management
-- **AuthController** (`/auth`) — login, logout, password reset, email confirmation
-- **ChannelsController** (`/channels`) — channel CRUD, public page
-- **VideosController** (`/channels/:channelId/videos`) — video CRUD, upload, publish
-- **CommentsController** (`/videos/:videoId/comments`) — comment CRUD, nesting
-- **LikesController** — like/dislike on videos and comments
-- **SubscriptionsController** — subscribe/unsubscribe to channels
+There is no `UsersController` or `ChannelsController`: the channel is created at registration. Planned per project plan: **CommentsController**, **LikesController**, **SubscriptionsController**.

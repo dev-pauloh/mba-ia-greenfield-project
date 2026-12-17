@@ -144,7 +144,7 @@ function createMockExecutionContext(request: Record<string, any>): ExecutionCont
 
 ## Examples from project
 
-No guards exist yet. Expected per project plan:
-- **JwtAuthGuard** [extends `AuthGuard('jwt')`] → E2E only (Passport delegation)
-- **ChannelOwnerGuard** [delegates to `ChannelsService.isOwner()`] → E2E primarily; unit if complex
-- **VideoOwnerGuard** [delegates to `VideosService.isOwner()`] → E2E primarily
+Implemented:
+- **JwtAuthGuard** — custom guard (no Passport) that verifies the bearer token with `JwtService` and skips routes marked `@Public()`. Registered as a global `APP_GUARD` in `AuthModule`, together with `ThrottlerGuard` → unit `jwt-auth.guard.spec.ts` + E2E (missing, invalid and valid token)
+
+Ownership is not a guard: `VideosService` loads the video by `public_id` and the owner's channel and answers `404 VIDEO_NOT_FOUND` to anyone else, tested at unit, integration and E2E level.

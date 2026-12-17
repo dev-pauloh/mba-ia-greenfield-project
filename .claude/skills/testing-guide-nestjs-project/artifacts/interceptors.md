@@ -80,7 +80,7 @@ function createMockExecutionContext(): ExecutionContext {
 
 ## Examples from project
 
-No interceptors exist yet. Potential interceptors:
+No interceptors exist. Potential interceptors:
 - **ResponseTransformInterceptor** — wraps all responses in a standard envelope
 - **TimeoutInterceptor** — aborts requests that exceed a time limit
 - **LoggingInterceptor** — logs request/response timing (side-effect only → E2E)
