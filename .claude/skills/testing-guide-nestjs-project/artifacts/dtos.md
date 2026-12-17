@@ -70,8 +70,9 @@ describe('POST /users — DTO validation', () => {
 
 ## Examples from project
 
-No DTOs exist yet. When created (per project plan), validation tests will be part of E2E tests:
-- `CreateUserDto` — tested in `UsersController` E2E: reject missing email, reject weak password
-- `CreateVideoDto` — tested in `VideosController` E2E: reject missing title
-- `CreateCommentDto` — tested in `CommentsController` E2E: reject empty body
-- `UpdateChannelDto` — tested in `ChannelsController` E2E: reject invalid fields
+Validation wiring is covered by one E2E test per endpoint:
+- Auth DTOs (`RegisterDto`, `LoginDto`, `ForgotPasswordDto`, `ResetPasswordDto`, …) → `test/auth.e2e-spec.ts`
+- `InitiateUploadDto` (`filename`, `size` up to 10 GiB, `content_type` checked by the custom `@IsAllowedVideoMimeType()` decorator) → `test/videos-initiate.e2e-spec.ts`
+- Response DTOs (`VideoResponseDto`, `InitiateUploadResponseDto`, `MediaUrlResponseDto`, …) carry no validation; their shape is asserted by the E2E tests
+
+Planned: comment and channel update DTOs, each with its own E2E wiring test.

@@ -102,10 +102,12 @@ describe('VideosModule', () => {
 
 ## Examples from project
 
-Currently only `AppModule` exists (basic, no configured imports — skip).
-
-When domain modules are created, each module with configured imports needs a compilation test:
+`AppModule` is skipped (covered by E2E). Each domain module with configured imports has a compilation test (`*.module.spec.ts`):
 - **UsersModule** [TypeOrmModule.forFeature([User])] → compilation test
 - **AuthModule** [JwtModule.register(), PassportModule] → compilation test
-- **VideosModule** [TypeOrmModule.forFeature([Video]), BullModule.registerQueue()] → compilation test
+- **VideosModule** [TypeOrmModule.forFeature([Video]), ConfigModule.forFeature(videosConfig), ChannelsModule, StorageModule, QueueModule] → compilation test
+- **StorageModule** [ConfigModule.forFeature(storageConfig), internal and public S3 clients] → compilation test
+- **QueueModule** [BullModule.forRootAsync(), BullModule.registerQueue({ name: 'video-processing' })] → compilation test
+- **MediaModule** [MediaService only] → compilation test
+- **WorkerModule** [ConfigModule.forRoot(), TypeOrmModule.forRootAsync(), VideosModule, StorageModule, MediaModule, QueueModule] → compilation test (also checks the TypeORM entity metadata the worker needs)
 - **ChannelsModule** [TypeOrmModule.forFeature([Channel])] → compilation test

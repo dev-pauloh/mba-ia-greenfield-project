@@ -86,6 +86,6 @@ describe('JWT Strategy (via auth guard)', () => {
 
 ## Examples from project
 
-No strategies exist yet. Expected per project plan:
-- **JwtStrategy** [extracts user from JWT, calls `UsersService.findById()`] → E2E via `JwtAuthGuard`
-- **LocalStrategy** [validates email/password, calls `AuthService.validateUser()`] → E2E via login endpoint
+No Passport strategies exist: JWT verification lives in the custom `JwtAuthGuard` (see `guards.md`), and login checks credentials in `AuthService`. If Passport is adopted later:
+- **JwtStrategy** [extracts the user from the JWT] → E2E via the guard
+- **LocalStrategy** [validates email/password] → E2E via the login endpoint
