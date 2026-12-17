@@ -1,7 +1,7 @@
 # phase-03-videos — Progress
 
 **Status:** in_progress
-**SIs:** 7/12 completed
+**SIs:** 8/12 completed
 
 ### SI-03.1 — Infra: dependências, serviços de storage e fila, ffmpeg e configuração
 - **Status:** completed
@@ -79,9 +79,17 @@
   - `openapi.json` regenerated (+62 lines: `DELETE /videos/{publicId}/upload`).
 
 ### SI-03.8 — Criar serviço de mídia (ffprobe e ffmpeg)
-- **Status:** pending
-- **Tests:** pending
-- **Observations:** none
+- **Status:** completed
+- **Tests:** full suite 298 passing + e2e 71 passing (new: `media.service.integration-spec.ts` 14, `media.module.spec.ts` 1); tsc and eslint clean
+- **Observations:**
+  - Files: `src/media/{media.service.ts, media.errors.ts, media.module.ts}`. Errors: abstract `MediaError` with `permanent`, `NoVideoStreamError` (permanent) and `TransientMediaError`. `probe(url)` returns `{ duration: number | null, metadata: { width, height, video_codec, container_format, bitrate } }`; `captureThumbnail(url, duration: number)` returns the JPEG `Buffer`. The worker (SI-03.11) decides `UnrecoverableError` vs retry with `error.permanent` / `instanceof NoVideoStreamError`.
+  - **Classification was derived from real ffprobe/ffmpeg output**, not assumed: text/garbage input → `Invalid data found when processing input`; a random binary even parses as an `lrc` subtitle stream (no video stream); audio-only for the thumbnail → `Output file #0 does not contain any stream`; HTTP 404, connection refused and DNS failure all exit with a generic I/O error. Permanent = no video stream, or one of the two stderr markers above; everything else, including timeouts (`error.killed`), 404/403 and network errors, is transient. A missing binary (`ENOENT`/`EACCES`) is rethrown unclassified (deployment problem).
+  - An audio file's cover art (`disposition.attached_pic = 1`) is not counted as a video stream.
+  - **Thumbnail position:** the plan says 10% of the duration "limited to the first second for very short clips". Read as `t = 0.1 × duration` (already under 1 s for any clip shorter than 10 s), and `t = 0` when the duration is unknown or ≤ 0. If that position yields no frame (wrong duration), it retries once at `t = 0`, and only then raises `NoVideoStreamError`. Confirm this reading if the intent was a hard 1 s cap for every clip.
+  - **Not in the plan, added as hardening:** `-protocol_whitelist http,https,tcp,tls,crypto` on both binaries. The input is user-uploaded content and ffmpeg sniffs the format, so a crafted file (e.g. a playlist) could otherwise make it read `file:` URLs. Verified by a test that fails if `file` is whitelisted. Residual risk, not addressed: such a file could still make ffmpeg request other `http(s)` hosts reachable from the worker (SSRF); restricting demuxers with `-format_whitelist` would close it but hardcodes formats that today come from `VIDEO_ALLOWED_MIME_TYPES`. Follow-up.
+  - Command timeout is 120 s (`DEFAULT_COMMAND_TIMEOUT_MS`, a `protected` field so a test subclass can shorten it); it is a constant, not a config key. The timeout path is tested against a TCP server that accepts and never answers. 10 GiB files with the index at the end (`moov` last) may need a larger value or a config key — follow-up once the worker is measured in SI-03.11/03.12.
+  - Mutation checks: allowing `file` in the whitelist and removing the first-frame fallback each make a test fail. The first version of the whitelist test was too weak (it passed with `file` allowed) and was tightened to assert the `not on whitelist` message.
+  - ts-jest does not report type errors in this setup: a typing mistake (`ExecFileException`) passed all tests and was only caught by `npx tsc --noEmit`, which stays mandatory.
 
 ### SI-03.9 — Endpoints GET /videos/:publicId, stream-url e download-url
 - **Status:** pending
