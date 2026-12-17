@@ -1,7 +1,7 @@
 # phase-03-videos — Progress
 
 **Status:** in_progress
-**SIs:** 3/12 completed
+**SIs:** 4/12 completed
 
 ### SI-03.1 — Infra: dependências, serviços de storage e fila, ffmpeg e configuração
 - **Status:** completed
@@ -34,9 +34,14 @@
   - The `testing-guide-nestjs-project` reference `external-systems.md` still describes object storage as "Local Filesystem"; TD-15 (real MinIO) supersedes it. Guide not edited (out of scope) — follow-up.
 
 ### SI-03.4 — Criar fila video-processing e o produtor de jobs
-- **Status:** pending
-- **Tests:** pending
-- **Observations:** none
+- **Status:** completed
+- **Tests:** 6 passing in `src/queue` (5 integration against real Redis, 1 module compilation); full suite 209 passing + e2e 52 passing; tsc and eslint clean
+- **Observations:**
+  - **Plan gap — `ioredis`:** BullMQ 6 declares `ioredis` as an optional peer dependency and refuses to connect without it ("BullMQ could not load the optional 'ioredis' package"). Installed `ioredis@^5.11.1` (peer range `>=5.0.0`); not listed in SI-03.1's install step.
+  - **Plan gap — ESM-only packages:** `@nestjs/bullmq` and `@nestjs/bull-shared` 12.x are `type: module`, which the CJS Jest runner cannot parse. Added `transformIgnorePatterns` for those two packages plus `allowJs` in the ts-jest `tsconfig` override, in both `package.json` (jest) and `test/jest-e2e.json`. The e2e config was verified with a throwaway spec (deleted) because `AppModule` does not import `QueueModule` yet. Runtime outside Jest is fine: `nest build` output requires the packages on Node 25 (require(esm)).
+  - Job retention is the BullMQ default (completed and failed jobs are kept), which is what makes the `jobId` dedup hold after a job finishes; the plan lists no `removeOnComplete`/`removeOnFail`, so none was set. Redis memory growth from kept jobs is a follow-up decision for a later phase.
+  - `QueueModule` is self-contained (`ConfigModule.forFeature(queueConfig)`), exports `BullModule` and `VideoProcessingProducer`; it is not yet imported by `AppModule` (the first consumer is the complete flow in SI-03.6, and the worker module in SI-03.11).
+  - Test isolation verified: with `QUEUE_PREFIX=streamtube-test` a job is invisible to a queue under BullMQ's default prefix `bull` and under the app default `streamtube`.
 
 ### SI-03.5 — Endpoint POST /videos (iniciar upload)
 - **Status:** pending
