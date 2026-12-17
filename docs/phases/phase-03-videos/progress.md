@@ -1,7 +1,7 @@
 # phase-03-videos — Progress
 
 **Status:** in_progress
-**SIs:** 6/12 completed
+**SIs:** 7/12 completed
 
 ### SI-03.1 — Infra: dependências, serviços de storage e fila, ffmpeg e configuração
 - **Status:** completed
@@ -69,9 +69,14 @@
   - `openapi.json` regenerated (+90 lines: the path and `CompleteUploadResponseDto`); same request-DTO limitation as SI-03.5 (this endpoint has no body).
 
 ### SI-03.7 — Endpoint DELETE /videos/:publicId/upload (cancelar upload)
-- **Status:** pending
-- **Tests:** pending
-- **Observations:** none
+- **Status:** completed
+- **Tests:** full suite 283 passing + e2e 71 passing (new: videos.service unit +8 for `cancelUpload`, videos.service integration +6, `test/videos-cancel.e2e-spec.ts` 7); tsc and eslint clean
+- **Observations:**
+  - E2E file authored from `specs/videos-cancel.plan.md` (`target_file: test/videos-cancel.e2e-spec.ts`; scenarios 1.1, 1.2, 2.1, 2.2 → 7 tests incl. the three non-draft statuses and a 401 case). Scenario 1.1 seeds a real object under `videos/{id}/` before cancelling and lists the prefix through the internal S3 client afterwards, since parts of an open multipart upload are not objects and an empty listing would pass even without the cleanup. Mutation check: removing `deletePrefix` from `cancelUpload` fails that test.
+  - A draft with `upload_id = null` skips the abort and still gets its prefix and row removed.
+  - Known gap (plan silent): if `abortMultipartUpload` succeeds but `deletePrefix` or the row delete then fails, the row stays `draft` with a dead `upload_id` and retrying the cancel fails at the abort with `NoSuchUpload` (500). Making the abort tolerant of `NoSuchUpload` would fix it; left out because it changes `StorageService` semantics. Follow-up.
+  - Known race (same family as the `complete` one): `cancelUpload` racing with `complete` on the same draft can wipe the objects of a video that has just flipped to `processing`. The plan fixes the order abort → prefix → row and has no locking; follow-up if it matters.
+  - `openapi.json` regenerated (+62 lines: `DELETE /videos/{publicId}/upload`).
 
 ### SI-03.8 — Criar serviço de mídia (ffprobe e ffmpeg)
 - **Status:** pending

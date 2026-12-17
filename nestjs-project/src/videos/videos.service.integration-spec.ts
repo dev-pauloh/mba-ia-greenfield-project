@@ -308,4 +308,110 @@ describe('VideosService (integration, real DB and MinIO)', () => {
       expect((await loadVideo(publicId)).status).toBe(VideoStatus.Draft);
     });
   });
+
+  describe('cancelUpload', () => {
+    async function startUpload(): Promise<{
+      publicId: string;
+      partUrls: string[];
+    }> {
+      const initiated = await service.initiate(user.id, {
+        filename: 'aula.mp4',
+        size: 12 * MIB,
+        content_type: 'video/mp4',
+      });
+      // Parts 1 and 2 are stored; part 3 is still to be sent.
+      for (const { url } of initiated.parts.slice(0, 2)) {
+        const res = await fetch(url, {
+          method: 'PUT',
+          body: new Uint8Array(5 * MIB),
+        });
+        await res.arrayBuffer();
+        expect(res.status).toBe(200);
+      }
+      return {
+        publicId: initiated.public_id,
+        partUrls: initiated.parts.map((p) => p.url),
+      };
+    }
+
+    it('should abort the multipart upload, leave no objects and remove the row', async () => {
+      const { publicId, partUrls } = await startUpload();
+      const video = await videoRepository.findOneByOrFail({
+        public_id: publicId,
+      });
+
+      await service.cancelUpload(user.id, publicId);
+
+      expect(await videoRepository.count()).toBe(0);
+      await expect(
+        storage.listParts(video.storage_key, video.upload_id!),
+      ).rejects.toMatchObject({ name: 'NoSuchUpload' });
+      const lateUpload = await fetch(partUrls[2], {
+        method: 'PUT',
+        body: new Uint8Array(2 * MIB),
+      });
+      await lateUpload.arrayBuffer();
+      expect(lateUpload.status).toBe(404);
+    });
+
+    it('should delete objects already stored under the video prefix', async () => {
+      const { publicId } = await startUpload();
+      const video = await videoRepository.findOneByOrFail({
+        public_id: publicId,
+      });
+      await storage.putObject(
+        `videos/${video.id}/thumbnail.jpg`,
+        Buffer.from('x'),
+        'image/jpeg',
+      );
+
+      await service.cancelUpload(user.id, publicId);
+
+      await expect(
+        storage.headObject(`videos/${video.id}/thumbnail.jpg`),
+      ).rejects.toMatchObject({ name: 'NotFound' });
+    });
+
+    it.each([VideoStatus.Processing, VideoStatus.Ready, VideoStatus.Failed])(
+      'should refuse a %s video and leave it intact',
+      async (status) => {
+        const { publicId } = await startUpload();
+        await videoRepository.update({ public_id: publicId }, { status });
+
+        await expect(
+          service.cancelUpload(user.id, publicId),
+        ).rejects.toBeInstanceOf(InvalidVideoStatusException);
+
+        const video = await videoRepository.findOneByOrFail({
+          public_id: publicId,
+        });
+        expect(video.status).toBe(status);
+        await expect(
+          storage.listParts(video.storage_key, video.upload_id!),
+        ).resolves.toHaveLength(2);
+      },
+    );
+
+    it('should answer as not found to another user and keep the upload open', async () => {
+      const { publicId } = await startUpload();
+      const other = await dataSource
+        .getRepository(User)
+        .save({ email: 'other@example.com', password: 'hashed' });
+      await dataSource
+        .getRepository(Channel)
+        .save({ name: 'Other', nickname: 'other', user_id: other.id });
+
+      await expect(
+        service.cancelUpload(other.id, publicId),
+      ).rejects.toBeInstanceOf(VideoNotFoundException);
+
+      const video = await videoRepository.findOneByOrFail({
+        public_id: publicId,
+      });
+      expect(video.status).toBe(VideoStatus.Draft);
+      await expect(
+        storage.listParts(video.storage_key, video.upload_id!),
+      ).resolves.toHaveLength(2);
+    });
+  });
 });

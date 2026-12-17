@@ -575,6 +575,68 @@
           "videos"
         ]
       }
+    },
+    "/videos/{publicId}/upload": {
+      "delete": {
+        "description": "Discards a draft: aborts the multipart upload, deletes every object stored for the video and removes the draft. Only valid while the video is a draft.",
+        "operationId": "VideosController_cancelUpload",
+        "parameters": [
+          {
+            "name": "publicId",
+            "required": true,
+            "in": "path",
+            "description": "11-character public identifier of the video",
+            "schema": {
+              "example": "dBjftJeZ4CV",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "The upload was discarded"
+          },
+          "401": {
+            "description": "Missing or invalid access token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "VIDEO_NOT_FOUND: unknown video or not owned by the caller",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "INVALID_VIDEO_STATUS: the video is not a draft (processing, ready or failed)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "access-token": []
+          }
+        ],
+        "summary": "Cancel a video upload",
+        "tags": [
+          "videos"
+        ]
+      }
     }
   },
   "info": {

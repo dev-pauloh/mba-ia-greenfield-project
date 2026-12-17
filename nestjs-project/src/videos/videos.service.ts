@@ -139,6 +139,26 @@ export class VideosService {
   }
 
   /**
+   * Discards a draft: aborts its multipart upload, deletes every object under
+   * the video's prefix and removes the row. Only valid while `draft`.
+   */
+  async cancelUpload(userId: string, publicId: string): Promise<void> {
+    const video = await this.findOwnedByPublicId(publicId, userId);
+    if (video.status !== VideoStatus.Draft) {
+      throw new InvalidVideoStatusException();
+    }
+
+    if (video.upload_id) {
+      await this.storageService.abortMultipartUpload(
+        video.storage_key,
+        video.upload_id,
+      );
+    }
+    await this.storageService.deletePrefix(`videos/${video.id}/`);
+    await this.videoRepository.delete({ id: video.id });
+  }
+
+  /**
    * Validates the uploaded parts against the part plan, completes the multipart
    * upload and checks the final object size. A wrong final size discards the
    * object and the draft; missing or misshapen parts leave the upload open so

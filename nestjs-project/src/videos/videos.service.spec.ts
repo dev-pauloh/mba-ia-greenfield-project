@@ -246,6 +246,7 @@ describe('VideosService.findOwnedByPublicId / complete', () => {
   };
   const storage = {
     listParts: jest.fn(),
+    abortMultipartUpload: jest.fn(),
     completeMultipartUpload: jest.fn(),
     headObject: jest.fn(),
     deletePrefix: jest.fn(),
@@ -278,6 +279,7 @@ describe('VideosService.findOwnedByPublicId / complete', () => {
     repository.update.mockResolvedValue({ affected: 1 });
     repository.delete.mockResolvedValue(undefined);
     storage.listParts.mockResolvedValue(fullUpload);
+    storage.abortMultipartUpload.mockResolvedValue(undefined);
     storage.completeMultipartUpload.mockResolvedValue(undefined);
     storage.headObject.mockResolvedValue({ contentLength: SIZE });
     storage.deletePrefix.mockResolvedValue(undefined);
@@ -483,6 +485,82 @@ describe('VideosService.findOwnedByPublicId / complete', () => {
         'redis down',
       );
       expect(repository.update).toHaveBeenCalled();
+      expect(repository.delete).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('cancelUpload', () => {
+    it('should abort the multipart upload, delete the prefix and remove the draft row', async () => {
+      await service.cancelUpload(USER_ID, PUBLIC_ID);
+
+      expect(storage.abortMultipartUpload).toHaveBeenCalledWith(
+        'videos/video-1/original',
+        'upload-1',
+      );
+      expect(storage.deletePrefix).toHaveBeenCalledWith('videos/video-1/');
+      expect(repository.delete).toHaveBeenCalledWith({ id: 'video-1' });
+    });
+
+    it('should abort first, then delete objects, then the row', async () => {
+      const order: string[] = [];
+      storage.abortMultipartUpload.mockImplementation(() => {
+        order.push('abort');
+        return Promise.resolve();
+      });
+      storage.deletePrefix.mockImplementation(() => {
+        order.push('prefix');
+        return Promise.resolve();
+      });
+      repository.delete.mockImplementation(() => {
+        order.push('row');
+        return Promise.resolve();
+      });
+
+      await service.cancelUpload(USER_ID, PUBLIC_ID);
+
+      expect(order).toEqual(['abort', 'prefix', 'row']);
+    });
+
+    it('should skip the abort for a draft whose upload was never opened', async () => {
+      repository.findOne.mockResolvedValue(videoWith({ upload_id: null }));
+
+      await service.cancelUpload(USER_ID, PUBLIC_ID);
+
+      expect(storage.abortMultipartUpload).not.toHaveBeenCalled();
+      expect(storage.deletePrefix).toHaveBeenCalledWith('videos/video-1/');
+      expect(repository.delete).toHaveBeenCalledWith({ id: 'video-1' });
+    });
+
+    it.each([VideoStatus.Processing, VideoStatus.Ready, VideoStatus.Failed])(
+      'should throw InvalidVideoStatusException and touch nothing when the video is %s',
+      async (status) => {
+        repository.findOne.mockResolvedValue(videoWith({ status }));
+
+        await expect(
+          service.cancelUpload(USER_ID, PUBLIC_ID),
+        ).rejects.toBeInstanceOf(InvalidVideoStatusException);
+        expect(storage.abortMultipartUpload).not.toHaveBeenCalled();
+        expect(storage.deletePrefix).not.toHaveBeenCalled();
+        expect(repository.delete).not.toHaveBeenCalled();
+      },
+    );
+
+    it('should throw VideoNotFoundException for a video the user does not own', async () => {
+      repository.findOne.mockResolvedValue(null);
+
+      await expect(
+        service.cancelUpload(USER_ID, PUBLIC_ID),
+      ).rejects.toBeInstanceOf(VideoNotFoundException);
+      expect(storage.abortMultipartUpload).not.toHaveBeenCalled();
+      expect(repository.delete).not.toHaveBeenCalled();
+    });
+
+    it('should keep the draft row when the storage cleanup fails', async () => {
+      storage.deletePrefix.mockRejectedValue(new Error('S3 down'));
+
+      await expect(service.cancelUpload(USER_ID, PUBLIC_ID)).rejects.toThrow(
+        'S3 down',
+      );
       expect(repository.delete).not.toHaveBeenCalled();
     });
   });
