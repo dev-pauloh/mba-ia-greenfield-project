@@ -1,7 +1,7 @@
 # phase-03-videos — Progress
 
 **Status:** in_progress
-**SIs:** 2/12 completed
+**SIs:** 3/12 completed
 
 ### SI-03.1 — Infra: dependências, serviços de storage e fila, ffmpeg e configuração
 - **Status:** completed
@@ -24,9 +24,14 @@
   - `VideosModule` exports `TypeOrmModule` (mirrors `ChannelsModule`) and is registered in `AppModule`; `VideoStatus` enum and `VideoMetadata` interface live in `video.entity.ts`.
 
 ### SI-03.3 — Criar StorageModule (S3/MinIO com endpoints interno e público)
-- **Status:** pending
-- **Tests:** pending
-- **Observations:** none
+- **Status:** completed
+- **Tests:** 28 passing in `src/storage` (20 integration against real MinIO, 7 unit util, 1 module compilation); full suite 203 passing + e2e 52 passing; tsc and eslint clean
+- **Observations:**
+  - Resolved the open point from SI-03.1: added `src/test/set-test-env.ts` and registered it in `setupFiles` of both Jest configs (`package.json` and `test/jest-e2e.json`, after `dotenv/config`). It forces `S3_BUCKET=streamtube-media-test`, `QUEUE_PREFIX=streamtube-test`, `QUEUE_BACKOFF_DELAY_MS=100`, `UPLOAD_PART_SIZE=5242880` and `S3_PUBLIC_ENDPOINT=S3_ENDPOINT`, so a dev `.env` can never point tests at the dev bucket or the Compose worker's queue. `nestjs-project/CLAUDE.md` "Jest Configuration" section does not mention this file yet (doc update is deferred to the end-of-phase docs task).
+  - `StorageModule` imports `ConfigModule.forFeature(storageConfig)` itself (self-contained) instead of relying on the global load list; `StorageService.onModuleInit` provisions the bucket, so `compile()` alone does not touch MinIO but `init()` does.
+  - Both S3 clients set `requestChecksumCalculation/responseChecksumValidation: 'WHEN_REQUIRED'` so presigned `UploadPart` URLs carry no payload checksum. Mutation check: MinIO accepts uploads either way; only the URL-shape test fails without the setting (it matters on real S3).
+  - `StorageService` method shapes chosen here (camelCase): `listParts -> {partNumber, etag, size}[]`, `completeMultipartUpload(key, uploadId, {partNumber, etag}[])`, `headObject -> {contentLength}`, `presign*(…, expiresInSeconds, options?)`. `deletePrefix` refuses a prefix that does not end with `/` (guards against `videos/1` matching `videos/10` and against an empty prefix wiping the bucket) and fails on partial `DeleteObjects` errors.
+  - The `testing-guide-nestjs-project` reference `external-systems.md` still describes object storage as "Local Filesystem"; TD-15 (real MinIO) supersedes it. Guide not edited (out of scope) — follow-up.
 
 ### SI-03.4 — Criar fila video-processing e o produtor de jobs
 - **Status:** pending
