@@ -2,6 +2,7 @@ import {
   Body,
   Controller,
   Delete,
+  Get,
   HttpCode,
   HttpStatus,
   Param,
@@ -19,6 +20,8 @@ import type { JwtPayload } from '../auth/auth.types';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import { ApiErrorEnvelope } from '../common/openapi/api-error-envelope.dto';
 import { CompleteUploadResponseDto } from './dto/complete-upload-response.dto';
+import { MediaUrlResponseDto } from './dto/media-url-response.dto';
+import { VideoResponseDto } from './dto/video-response.dto';
 import { InitiateUploadDto } from './dto/initiate-upload.dto';
 import { InitiateUploadResponseDto } from './dto/initiate-upload-response.dto';
 import { VideosService } from './videos.service';
@@ -138,5 +141,105 @@ export class VideosController {
     @Param('publicId') publicId: string,
   ): Promise<void> {
     return this.videosService.cancelUpload(user.sub, publicId);
+  }
+
+  @Get(':publicId')
+  @ApiOperation({
+    summary: 'Get a video',
+    description:
+      'Returns the video and its processing state; poll it until the status is `ready` or `failed`. Only the owner can read it.',
+  })
+  @ApiParam({
+    name: 'publicId',
+    description: '11-character public identifier of the video',
+    example: 'dBjftJeZ4CV',
+  })
+  @ApiResponse({ status: 200, type: VideoResponseDto })
+  @ApiResponse({
+    status: 401,
+    description: 'Missing or invalid access token',
+    schema: { $ref: getSchemaPath(ApiErrorEnvelope) },
+  })
+  @ApiResponse({
+    status: 404,
+    description:
+      'VIDEO_NOT_FOUND: unknown or malformed id, or not owned by the caller',
+    schema: { $ref: getSchemaPath(ApiErrorEnvelope) },
+  })
+  getVideo(
+    @CurrentUser() user: JwtPayload,
+    @Param('publicId') publicId: string,
+  ): Promise<VideoResponseDto> {
+    return this.videosService.getVideo(user.sub, publicId);
+  }
+
+  @Get(':publicId/stream-url')
+  @ApiOperation({
+    summary: 'Get a streaming URL',
+    description:
+      'Returns a presigned URL valid for a few hours. The player requests byte ranges from it directly; the storage answers `206 Partial Content`. Only available when the video is `ready`.',
+  })
+  @ApiParam({
+    name: 'publicId',
+    description: '11-character public identifier of the video',
+    example: 'dBjftJeZ4CV',
+  })
+  @ApiResponse({ status: 200, type: MediaUrlResponseDto })
+  @ApiResponse({
+    status: 401,
+    description: 'Missing or invalid access token',
+    schema: { $ref: getSchemaPath(ApiErrorEnvelope) },
+  })
+  @ApiResponse({
+    status: 404,
+    description:
+      'VIDEO_NOT_FOUND: unknown or malformed id, or not owned by the caller',
+    schema: { $ref: getSchemaPath(ApiErrorEnvelope) },
+  })
+  @ApiResponse({
+    status: 409,
+    description: 'VIDEO_NOT_READY: the video is a draft, processing or failed',
+    schema: { $ref: getSchemaPath(ApiErrorEnvelope) },
+  })
+  getStreamUrl(
+    @CurrentUser() user: JwtPayload,
+    @Param('publicId') publicId: string,
+  ): Promise<MediaUrlResponseDto> {
+    return this.videosService.getStreamUrl(user.sub, publicId);
+  }
+
+  @Get(':publicId/download-url')
+  @ApiOperation({
+    summary: 'Get a download URL',
+    description:
+      'Returns a short-lived presigned URL whose response is an attachment named after the original file. Only available when the video is `ready`.',
+  })
+  @ApiParam({
+    name: 'publicId',
+    description: '11-character public identifier of the video',
+    example: 'dBjftJeZ4CV',
+  })
+  @ApiResponse({ status: 200, type: MediaUrlResponseDto })
+  @ApiResponse({
+    status: 401,
+    description: 'Missing or invalid access token',
+    schema: { $ref: getSchemaPath(ApiErrorEnvelope) },
+  })
+  @ApiResponse({
+    status: 404,
+    description:
+      'VIDEO_NOT_FOUND: unknown or malformed id, or not owned by the caller',
+    schema: { $ref: getSchemaPath(ApiErrorEnvelope) },
+  })
+  @ApiResponse({
+    status: 409,
+    description: 'VIDEO_NOT_READY: the video is a draft, processing or failed',
+    schema: { $ref: getSchemaPath(ApiErrorEnvelope) },
+  })
+  getDownloadUrl(
+    @CurrentUser() user: JwtPayload,
+    @Param('publicId') publicId: string,
+  ): Promise<MediaUrlResponseDto> {
+    return this.videosService.getDownloadUrl(user.sub, publicId);
   }
 }

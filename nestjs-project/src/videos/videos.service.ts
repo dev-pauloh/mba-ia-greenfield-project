@@ -9,13 +9,21 @@ import {
   InvalidVideoStatusException,
   UploadIncompleteException,
   VideoNotFoundException,
+  VideoNotReadyException,
 } from '../common/exceptions/domain.exception';
 import videosConfig from '../config/videos.config';
+import { buildAttachmentContentDisposition } from '../storage/content-disposition.util';
 import { VideoProcessingProducer } from '../queue/video-processing.producer';
-import { StorageService, type UploadedPart } from '../storage/storage.service';
+import {
+  type PresignGetObjectOptions,
+  StorageService,
+  type UploadedPart,
+} from '../storage/storage.service';
 import type { CompleteUploadResponseDto } from './dto/complete-upload-response.dto';
+import type { MediaUrlResponseDto } from './dto/media-url-response.dto';
 import type { InitiateUploadDto } from './dto/initiate-upload.dto';
 import type { InitiateUploadResponseDto } from './dto/initiate-upload-response.dto';
+import { VideoResponseDto } from './dto/video-response.dto';
 import { Video, VideoStatus } from './entities/video.entity';
 import { computePartPlan } from './part-plan.util';
 import { generatePublicId, isValidPublicId } from './public-id.util';
@@ -136,6 +144,59 @@ export class VideosService {
 
     await this.videoProcessingProducer.enqueue(video.id);
     return { public_id: video.public_id, status: 'processing' };
+  }
+
+  /** The owner's view of the video, used to follow its processing state. */
+  async getVideo(userId: string, publicId: string): Promise<VideoResponseDto> {
+    return VideoResponseDto.from(
+      await this.findOwnedByPublicId(publicId, userId),
+    );
+  }
+
+  /** Presigned URL the player reads (with `Range` requests) straight from storage. */
+  async getStreamUrl(
+    userId: string,
+    publicId: string,
+  ): Promise<MediaUrlResponseDto> {
+    const video = await this.findReadyOwnedVideo(publicId, userId);
+    return this.signMediaUrl(video, this.config.streamUrlTtlSeconds);
+  }
+
+  /** Presigned URL that makes the browser save the file under its original name. */
+  async getDownloadUrl(
+    userId: string,
+    publicId: string,
+  ): Promise<MediaUrlResponseDto> {
+    const video = await this.findReadyOwnedVideo(publicId, userId);
+    return this.signMediaUrl(video, this.config.downloadUrlTtlSeconds, {
+      contentDisposition: buildAttachmentContentDisposition(
+        video.original_filename,
+      ),
+    });
+  }
+
+  private async findReadyOwnedVideo(
+    publicId: string,
+    userId: string,
+  ): Promise<Video> {
+    const video = await this.findOwnedByPublicId(publicId, userId);
+    if (video.status !== VideoStatus.Ready) throw new VideoNotReadyException();
+    return video;
+  }
+
+  private async signMediaUrl(
+    video: Video,
+    ttlSeconds: number,
+    options?: PresignGetObjectOptions,
+  ): Promise<MediaUrlResponseDto> {
+    // Taken before signing, so the stated expiry never outlasts the real one.
+    const expiresAt = new Date(Date.now() + ttlSeconds * 1000);
+    const url = await this.storageService.presignGetObject(
+      video.storage_key,
+      ttlSeconds,
+      options,
+    );
+    return { url, expires_at: expiresAt.toISOString() };
   }
 
   /**

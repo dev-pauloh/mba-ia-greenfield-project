@@ -1,7 +1,7 @@
 # phase-03-videos — Progress
 
 **Status:** in_progress
-**SIs:** 8/12 completed
+**SIs:** 9/12 completed
 
 ### SI-03.1 — Infra: dependências, serviços de storage e fila, ffmpeg e configuração
 - **Status:** completed
@@ -92,9 +92,16 @@
   - ts-jest does not report type errors in this setup: a typing mistake (`ExecFileException`) passed all tests and was only caught by `npx tsc --noEmit`, which stays mandatory.
 
 ### SI-03.9 — Endpoints GET /videos/:publicId, stream-url e download-url
-- **Status:** pending
-- **Tests:** pending
-- **Observations:** none
+- **Status:** completed
+- **Tests:** full suite 320 passing (5 consecutive runs) + e2e 81 passing (new: videos.service unit +14 for `getVideo`/`getStreamUrl`/`getDownloadUrl`, videos.service integration +8, `test/videos-read-and-media-urls.e2e-spec.ts` 10); tsc and eslint clean
+- **Observations:**
+  - E2E file authored from `specs/videos-read-and-media-urls.plan.md` (`target_file: test/videos-read-and-media-urls.e2e-spec.ts`; scenarios 1.1, 2.1, 2.2, 2.3, 3.1 → 10 tests, plus a 401 case on the three routes). Per the spec, `ready` is set up without the worker: one part is PUT, the multipart is completed through `StorageService`, and the row is updated to `ready`. The file is 6000 bytes (a single part) to keep it fast.
+  - `VideoResponseDto.from(video)` builds the response explicitly, so `id`, `upload_id`, `storage_key` and `thumbnail_key` can never leak; `created_at`/`updated_at` are `toISOString()`. The nested `metadata` has its own `VideoMetadataDto` with explicit `@ApiProperty`, because `openapi:export` does not run the Swagger plugin.
+  - `expires_at` is computed before signing, so the stated expiry is never later than the real one (it can be a few milliseconds earlier).
+  - The public-host assertion compares the URL origin with `S3_PUBLIC_ENDPOINT`. In tests `set-test-env.ts` forces that to equal `S3_ENDPOINT`, so the tests cannot tell the two clients apart; the split between internal and public presigning is covered where it was introduced (SI-03.3).
+  - **Flaky test found and fixed in this SI:** the first version of the "not found for another user on all three reads" integration test built the three promises eagerly and awaited them in sequence; the later ones rejected unobserved and failed the suite about 3 runs in 4. Rewritten with lazy calls. The failure was in the test, not in the service. Mutation check: dropping the `Content-Disposition` option from `getDownloadUrl` fails the e2e download test.
+  - `openapi.json` regenerated (+337 lines: three paths and `VideoResponseDto`, `VideoMetadataDto`, `MediaUrlResponseDto`).
+  - `VideoResponseDto` documents `thumbnail` nowhere: the contract in the plan has no thumbnail field, so there is no endpoint to read the thumbnail yet (the worker still stores it at `thumbnail_key`). Not part of this phase's contract; noted for whoever plans the next one.
 
 ### SI-03.10 — Transições terminais de status no módulo de vídeos
 - **Status:** pending

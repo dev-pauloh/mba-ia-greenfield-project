@@ -10,6 +10,7 @@ import {
   InvalidVideoStatusException,
   UploadIncompleteException,
   VideoNotFoundException,
+  VideoNotReadyException,
 } from '../common/exceptions/domain.exception';
 import {
   VIDEO_PROCESS_JOB,
@@ -412,6 +413,144 @@ describe('VideosService (integration, real DB and MinIO)', () => {
       await expect(
         storage.listParts(video.storage_key, video.upload_id!),
       ).resolves.toHaveLength(2);
+    });
+  });
+
+  describe('read and media URLs', () => {
+    const FILE_BYTES = 6000;
+    const FILENAME = 'aula ção.mp4';
+
+    /** A `ready` video whose original is a real object of FILE_BYTES bytes. */
+    async function createReadyVideo(): Promise<Video> {
+      const initiated = await service.initiate(user.id, {
+        filename: FILENAME,
+        size: FILE_BYTES,
+        content_type: 'video/mp4',
+      });
+      const put = await fetch(initiated.parts[0].url, {
+        method: 'PUT',
+        body: new Uint8Array(FILE_BYTES),
+      });
+      await put.arrayBuffer();
+      expect(put.status).toBe(200);
+
+      const video = await videoRepository.findOneByOrFail({
+        public_id: initiated.public_id,
+      });
+      const parts = await storage.listParts(
+        video.storage_key,
+        video.upload_id!,
+      );
+      await storage.completeMultipartUpload(
+        video.storage_key,
+        video.upload_id!,
+        parts,
+      );
+      await videoRepository.update(video.id, { status: VideoStatus.Ready });
+      return videoRepository.findOneByOrFail({ id: video.id });
+    }
+
+    it('should return the video with its processing state', async () => {
+      const initiated = await service.initiate(user.id, {
+        filename: FILENAME,
+        size: FILE_BYTES,
+        content_type: 'video/mp4',
+      });
+
+      const result = await service.getVideo(user.id, initiated.public_id);
+
+      expect(result).toMatchObject({
+        public_id: initiated.public_id,
+        title: 'aula ção',
+        status: 'draft',
+        size_bytes: FILE_BYTES,
+        duration: null,
+        metadata: null,
+      });
+      expect(new Date(result.created_at).toISOString()).toBe(result.created_at);
+    });
+
+    it('should sign a stream URL for the public endpoint that serves byte ranges with 206', async () => {
+      const video = await createReadyVideo();
+
+      const { url, expires_at } = await service.getStreamUrl(
+        user.id,
+        video.public_id,
+      );
+
+      expect(new URL(url).origin).toBe(
+        new URL(process.env.S3_PUBLIC_ENDPOINT!).origin,
+      );
+      expect(new Date(expires_at).getTime()).toBeGreaterThan(Date.now());
+      const res = await fetch(url, { headers: { Range: 'bytes=0-1023' } });
+      const body = await res.arrayBuffer();
+      expect(res.status).toBe(206);
+      expect(body.byteLength).toBe(1024);
+    });
+
+    it('should sign a download URL that answers an attachment named after the original file', async () => {
+      const video = await createReadyVideo();
+
+      const { url, expires_at } = await service.getDownloadUrl(
+        user.id,
+        video.public_id,
+      );
+
+      expect(new Date(expires_at).getTime()).toBeGreaterThan(Date.now());
+      const res = await fetch(url);
+      const body = await res.arrayBuffer();
+      expect(res.status).toBe(200);
+      const disposition = res.headers.get('content-disposition')!;
+      expect(disposition).toContain('attachment');
+      expect(disposition).toContain(
+        "filename*=UTF-8''aula%20%C3%A7%C3%A3o.mp4",
+      );
+      expect(body.byteLength).toBe(FILE_BYTES);
+    });
+
+    it('should not force a download on the stream URL', async () => {
+      const video = await createReadyVideo();
+
+      const { url } = await service.getStreamUrl(user.id, video.public_id);
+      const res = await fetch(url, { headers: { Range: 'bytes=0-9' } });
+      await res.arrayBuffer();
+
+      expect(res.headers.get('content-disposition')).toBeNull();
+    });
+
+    it.each([VideoStatus.Draft, VideoStatus.Processing, VideoStatus.Failed])(
+      'should refuse both media URLs while the video is %s',
+      async (status) => {
+        const video = await createReadyVideo();
+        await videoRepository.update(video.id, { status });
+
+        await expect(
+          service.getStreamUrl(user.id, video.public_id),
+        ).rejects.toBeInstanceOf(VideoNotReadyException);
+        await expect(
+          service.getDownloadUrl(user.id, video.public_id),
+        ).rejects.toBeInstanceOf(VideoNotReadyException);
+      },
+    );
+
+    it('should answer as not found to another user on all three reads', async () => {
+      const video = await createReadyVideo();
+      const other = await dataSource
+        .getRepository(User)
+        .save({ email: 'other@example.com', password: 'hashed' });
+      await dataSource
+        .getRepository(Channel)
+        .save({ name: 'Other', nickname: 'other', user_id: other.id });
+
+      // Lazy calls: eager promises would reject unobserved while earlier ones are awaited.
+      const reads = [
+        () => service.getVideo(other.id, video.public_id),
+        () => service.getStreamUrl(other.id, video.public_id),
+        () => service.getDownloadUrl(other.id, video.public_id),
+      ];
+      for (const read of reads) {
+        await expect(read()).rejects.toBeInstanceOf(VideoNotFoundException);
+      }
     });
   });
 });

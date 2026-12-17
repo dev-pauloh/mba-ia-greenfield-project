@@ -7,6 +7,7 @@ import {
   InvalidVideoStatusException,
   UploadIncompleteException,
   VideoNotFoundException,
+  VideoNotReadyException,
 } from '../common/exceptions/domain.exception';
 import videosConfig from '../config/videos.config';
 import { VideoProcessingProducer } from '../queue/video-processing.producer';
@@ -562,6 +563,206 @@ describe('VideosService.findOwnedByPublicId / complete', () => {
         'S3 down',
       );
       expect(repository.delete).not.toHaveBeenCalled();
+    });
+  });
+});
+
+describe('VideosService read and media URLs', () => {
+  let service: VideosService;
+  const repository = { findOne: jest.fn() };
+  const storage = { presignGetObject: jest.fn() };
+
+  const PUBLIC_ID = 'dBjftJeZ4CV';
+  const NOW = Date.parse('2026-12-17T12:00:00.000Z');
+  const STREAM_TTL = 7200;
+  const DOWNLOAD_TTL = 120;
+
+  function video(overrides: Partial<Video> = {}): Video {
+    return {
+      id: 'internal-id',
+      public_id: PUBLIC_ID,
+      channel_id: 'channel-1',
+      title: 'aula ção',
+      description: null,
+      status: VideoStatus.Ready,
+      failure_reason: null,
+      original_filename: 'aula ção.mp4',
+      size_bytes: 12 * 1024 * 1024,
+      mime_type: 'video/mp4',
+      upload_id: 'upload-1',
+      storage_key: 'videos/internal-id/original',
+      thumbnail_key: 'videos/internal-id/thumbnail.jpg',
+      duration: 12.5,
+      metadata: {
+        width: 320,
+        height: 240,
+        video_codec: 'h264',
+        container_format: 'mov,mp4,m4a,3gp,3g2,mj2',
+        bitrate: 128000,
+      },
+      created_at: new Date('2026-12-17T10:00:00.000Z'),
+      updated_at: new Date('2026-12-17T11:00:00.000Z'),
+      ...overrides,
+    } as Video;
+  }
+
+  beforeEach(async () => {
+    jest.resetAllMocks();
+    jest.spyOn(Date, 'now').mockReturnValue(NOW);
+    repository.findOne.mockResolvedValue(video());
+    storage.presignGetObject.mockResolvedValue('https://storage.test/signed');
+
+    const module = await Test.createTestingModule({
+      providers: [
+        VideosService,
+        { provide: getRepositoryToken(Video), useValue: repository },
+        { provide: ChannelsService, useValue: {} },
+        { provide: StorageService, useValue: storage },
+        { provide: VideoProcessingProducer, useValue: {} },
+        {
+          provide: videosConfig.KEY,
+          useValue: {
+            ...videosConfig(),
+            streamUrlTtlSeconds: STREAM_TTL,
+            downloadUrlTtlSeconds: DOWNLOAD_TTL,
+          },
+        },
+      ],
+    }).compile();
+    service = module.get(VideosService);
+  });
+
+  describe('getVideo', () => {
+    it('should expose the public fields with ISO-8601 dates', async () => {
+      const result = await service.getVideo(USER_ID, PUBLIC_ID);
+
+      expect(result).toEqual({
+        public_id: PUBLIC_ID,
+        title: 'aula ção',
+        description: null,
+        status: VideoStatus.Ready,
+        failure_reason: null,
+        original_filename: 'aula ção.mp4',
+        size_bytes: 12 * 1024 * 1024,
+        mime_type: 'video/mp4',
+        duration: 12.5,
+        metadata: {
+          width: 320,
+          height: 240,
+          video_codec: 'h264',
+          container_format: 'mov,mp4,m4a,3gp,3g2,mj2',
+          bitrate: 128000,
+        },
+        created_at: '2026-12-17T10:00:00.000Z',
+        updated_at: '2026-12-17T11:00:00.000Z',
+      });
+    });
+
+    it('should never expose the internal id, the upload id or the storage keys', async () => {
+      const result = await service.getVideo(USER_ID, PUBLIC_ID);
+
+      expect(Object.keys(result)).not.toEqual(
+        expect.arrayContaining(['id', 'upload_id', 'storage_key']),
+      );
+      expect(JSON.stringify(result)).not.toContain('internal-id');
+      expect(JSON.stringify(result)).not.toContain('upload-1');
+    });
+
+    it('should return null duration and metadata for an unprocessed video', async () => {
+      repository.findOne.mockResolvedValue(
+        video({ status: VideoStatus.Draft, duration: null, metadata: null }),
+      );
+
+      const result = await service.getVideo(USER_ID, PUBLIC_ID);
+
+      expect(result).toMatchObject({
+        status: 'draft',
+        duration: null,
+        metadata: null,
+      });
+    });
+
+    it('should throw VideoNotFoundException for a video the user does not own', async () => {
+      repository.findOne.mockResolvedValue(null);
+
+      await expect(service.getVideo(USER_ID, PUBLIC_ID)).rejects.toBeInstanceOf(
+        VideoNotFoundException,
+      );
+    });
+  });
+
+  describe('getStreamUrl', () => {
+    it('should sign the original with the stream TTL and report when it expires', async () => {
+      const result = await service.getStreamUrl(USER_ID, PUBLIC_ID);
+
+      expect(storage.presignGetObject).toHaveBeenCalledWith(
+        'videos/internal-id/original',
+        STREAM_TTL,
+        undefined,
+      );
+      expect(result).toEqual({
+        url: 'https://storage.test/signed',
+        expires_at: new Date(NOW + STREAM_TTL * 1000).toISOString(),
+      });
+    });
+
+    it.each([VideoStatus.Draft, VideoStatus.Processing, VideoStatus.Failed])(
+      'should throw VideoNotReadyException without signing when the video is %s',
+      async (status) => {
+        repository.findOne.mockResolvedValue(video({ status }));
+
+        await expect(
+          service.getStreamUrl(USER_ID, PUBLIC_ID),
+        ).rejects.toBeInstanceOf(VideoNotReadyException);
+        expect(storage.presignGetObject).not.toHaveBeenCalled();
+      },
+    );
+
+    it('should throw VideoNotFoundException before checking the status for a non-owner', async () => {
+      repository.findOne.mockResolvedValue(null);
+
+      await expect(
+        service.getStreamUrl(USER_ID, PUBLIC_ID),
+      ).rejects.toBeInstanceOf(VideoNotFoundException);
+      expect(storage.presignGetObject).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('getDownloadUrl', () => {
+    it('should sign the original with the download TTL and an attachment disposition', async () => {
+      const result = await service.getDownloadUrl(USER_ID, PUBLIC_ID);
+
+      expect(storage.presignGetObject).toHaveBeenCalledWith(
+        'videos/internal-id/original',
+        DOWNLOAD_TTL,
+        {
+          contentDisposition: expect.stringContaining(
+            'attachment; filename="aula cao.mp4"; filename*=UTF-8\'\'aula%20%C3%A7%C3%A3o.mp4',
+          ) as string,
+        },
+      );
+      expect(result.expires_at).toBe(
+        new Date(NOW + DOWNLOAD_TTL * 1000).toISOString(),
+      );
+    });
+
+    it.each([VideoStatus.Draft, VideoStatus.Processing, VideoStatus.Failed])(
+      'should throw VideoNotReadyException without signing when the video is %s',
+      async (status) => {
+        repository.findOne.mockResolvedValue(video({ status }));
+
+        await expect(
+          service.getDownloadUrl(USER_ID, PUBLIC_ID),
+        ).rejects.toBeInstanceOf(VideoNotReadyException);
+        expect(storage.presignGetObject).not.toHaveBeenCalled();
+      },
+    );
+
+    it('should throw VideoNotFoundException for a malformed public id', async () => {
+      await expect(
+        service.getDownloadUrl(USER_ID, 'abc'),
+      ).rejects.toBeInstanceOf(VideoNotFoundException);
+      expect(repository.findOne).not.toHaveBeenCalled();
     });
   });
 });

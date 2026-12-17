@@ -637,6 +637,203 @@
           "videos"
         ]
       }
+    },
+    "/videos/{publicId}": {
+      "get": {
+        "description": "Returns the video and its processing state; poll it until the status is `ready` or `failed`. Only the owner can read it.",
+        "operationId": "VideosController_getVideo",
+        "parameters": [
+          {
+            "name": "publicId",
+            "required": true,
+            "in": "path",
+            "description": "11-character public identifier of the video",
+            "schema": {
+              "example": "dBjftJeZ4CV",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VideoResponseDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid access token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "VIDEO_NOT_FOUND: unknown or malformed id, or not owned by the caller",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "access-token": []
+          }
+        ],
+        "summary": "Get a video",
+        "tags": [
+          "videos"
+        ]
+      }
+    },
+    "/videos/{publicId}/stream-url": {
+      "get": {
+        "description": "Returns a presigned URL valid for a few hours. The player requests byte ranges from it directly; the storage answers `206 Partial Content`. Only available when the video is `ready`.",
+        "operationId": "VideosController_getStreamUrl",
+        "parameters": [
+          {
+            "name": "publicId",
+            "required": true,
+            "in": "path",
+            "description": "11-character public identifier of the video",
+            "schema": {
+              "example": "dBjftJeZ4CV",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MediaUrlResponseDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid access token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "VIDEO_NOT_FOUND: unknown or malformed id, or not owned by the caller",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "VIDEO_NOT_READY: the video is a draft, processing or failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "access-token": []
+          }
+        ],
+        "summary": "Get a streaming URL",
+        "tags": [
+          "videos"
+        ]
+      }
+    },
+    "/videos/{publicId}/download-url": {
+      "get": {
+        "description": "Returns a short-lived presigned URL whose response is an attachment named after the original file. Only available when the video is `ready`.",
+        "operationId": "VideosController_getDownloadUrl",
+        "parameters": [
+          {
+            "name": "publicId",
+            "required": true,
+            "in": "path",
+            "description": "11-character public identifier of the video",
+            "schema": {
+              "example": "dBjftJeZ4CV",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MediaUrlResponseDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid access token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "VIDEO_NOT_FOUND: unknown or malformed id, or not owned by the caller",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "VIDEO_NOT_READY: the video is a draft, processing or failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "access-token": []
+          }
+        ],
+        "summary": "Get a download URL",
+        "tags": [
+          "videos"
+        ]
+      }
     }
   },
   "info": {
@@ -762,6 +959,146 @@
         "required": [
           "public_id",
           "status"
+        ]
+      },
+      "VideoMetadataDto": {
+        "type": "object",
+        "properties": {
+          "width": {
+            "type": "number",
+            "nullable": true,
+            "example": 1920
+          },
+          "height": {
+            "type": "number",
+            "nullable": true,
+            "example": 1080
+          },
+          "video_codec": {
+            "type": "string",
+            "nullable": true,
+            "example": "h264"
+          },
+          "container_format": {
+            "type": "string",
+            "nullable": true,
+            "example": "mov,mp4,m4a,3gp,3g2,mj2"
+          },
+          "bitrate": {
+            "type": "number",
+            "nullable": true,
+            "description": "Bits per second",
+            "example": 2500000
+          }
+        },
+        "required": [
+          "width",
+          "height",
+          "video_codec",
+          "container_format",
+          "bitrate"
+        ]
+      },
+      "VideoResponseDto": {
+        "type": "object",
+        "properties": {
+          "public_id": {
+            "type": "string",
+            "description": "11-character base64url public identifier of the video",
+            "example": "dBjftJeZ4CV"
+          },
+          "title": {
+            "type": "string",
+            "example": "aula"
+          },
+          "description": {
+            "type": "string",
+            "nullable": true
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "draft",
+              "processing",
+              "ready",
+              "failed"
+            ],
+            "example": "processing"
+          },
+          "failure_reason": {
+            "type": "string",
+            "nullable": true,
+            "description": "Why processing failed; null unless status is `failed`"
+          },
+          "original_filename": {
+            "type": "string",
+            "example": "aula.mp4"
+          },
+          "size_bytes": {
+            "type": "number",
+            "description": "Declared size of the original file",
+            "example": 12582912
+          },
+          "mime_type": {
+            "type": "string",
+            "example": "video/mp4"
+          },
+          "duration": {
+            "type": "number",
+            "nullable": true,
+            "description": "Seconds; null until the video has been processed"
+          },
+          "metadata": {
+            "nullable": true,
+            "description": "null until the video has been processed",
+            "type": "object",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/VideoMetadataDto"
+              }
+            ]
+          },
+          "created_at": {
+            "type": "string",
+            "example": "2026-12-17T12:00:00.000Z"
+          },
+          "updated_at": {
+            "type": "string",
+            "example": "2026-12-17T12:05:00.000Z"
+          }
+        },
+        "required": [
+          "public_id",
+          "title",
+          "description",
+          "status",
+          "failure_reason",
+          "original_filename",
+          "size_bytes",
+          "mime_type",
+          "duration",
+          "metadata",
+          "created_at",
+          "updated_at"
+        ]
+      },
+      "MediaUrlResponseDto": {
+        "type": "object",
+        "properties": {
+          "url": {
+            "type": "string",
+            "description": "Presigned GET URL signed for the public storage endpoint; the bytes are served by the storage, not by the API",
+            "example": "http://localhost:9000/streamtube-media/videos/<id>/original?..."
+          },
+          "expires_at": {
+            "type": "string",
+            "description": "ISO-8601 instant after which the URL stops working",
+            "example": "2026-12-17T18:00:00.000Z"
+          }
+        },
+        "required": [
+          "url",
+          "expires_at"
         ]
       },
       "ApiErrorEnvelope": {
